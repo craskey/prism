@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Prism test · buggy page</title>
+<style>body { font: 16px system-ui; margin: 40px; } h1 { font-size: 28px; }</style>
+</head>
+<body>
+<h1>Checkout</h1>
+<p>A page that logs, throws and fails a request, for the console + network snapshot.</p>
+<button id="pay">Pay</button>
+<script>
+  console.log('Checkout loaded with %d items', 3);
+  console.info('Using key sk-ant-abcdefghijklmnopqrstuvwxyz0123'); // a secret: must be masked
+  console.warn('Deprecated: cart.total() will be removed');
+  function save() { console.error('Save failed', { id: 7, reason: 'timeout' }); }
+  save();
+  fetch('/api/missing', { headers: { Authorization: 'Bearer abc' } }).catch(() => {});
+  setTimeout(() => { const order = undefined; order.id; }, 0);
+</script>
+</body>
+</html>

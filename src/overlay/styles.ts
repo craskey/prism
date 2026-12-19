@@ -107,6 +107,8 @@ export const CSS = /* css */ `
 .thumb .status { margin: 8px 2px 6px; font-size: 12px; color: var(--muted); }
 .thumb .status b { color: var(--text); font-weight: 500; }
 .thumb .status.fail b { color: var(--fail); }
+.thumb .status .dev { display: block; margin-top: 2px; }
+.thumb .status .dev.bad { color: var(--fail); }
 .thumb .actions { display: flex; gap: 2px; position: relative; }
 .thumb button {
   all: unset; cursor: pointer; flex: 1; text-align: center; height: 28px; line-height: 28px;

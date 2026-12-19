@@ -68,7 +68,8 @@ export type ToOverlay =
   | { type: 'prepare-capture' }
   | { type: 'fp-prepare'; target: ScrollTarget }
   | { type: 'fp-scroll'; y: number; index: number }
-  | { type: 'fp-restore' };
+  | { type: 'fp-restore' }
+  | { type: 'dev-saved'; id: string; counts: { errors: number; warnings: number; failed: number } }; // console + network kept with a capture
 
 // background → offscreen document
 export type ToOffscreen =
@@ -87,7 +88,7 @@ export type ToOffscreen =
 export type SpikeEntry = {
   id: string;
   at: number;
-  spike: 'latency' | 'clipboard' | 'full-page-A' | 'full-page-B' | 'element' | 'visible' | 'area' | 'record';
+  spike: 'latency' | 'clipboard' | 'full-page-A' | 'full-page-B' | 'element' | 'visible' | 'area' | 'record' | 'devtools';
   ok: boolean;
   ms?: number;
   detail: string;

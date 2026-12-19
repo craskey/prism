@@ -4,6 +4,7 @@
   import { displayTitle, fileName, getCapture, latestCapture, makeThumb, saveEdit, setTitle, type Capture } from '@/lib/captures';
   import { saveImage } from '@/lib/download';
   import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
+  import DevPanel from '@/editor/DevPanel.svelte';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
   import { AUTO_BLUR, type Sensitive } from '@/lib/redact';
   import { PAINTS, getMaskPaint, isCovered, maskLayer, paintLayer, reblur, setMaskPaint } from '@/lib/redact-apply';
@@ -522,6 +523,7 @@
     if (mod && k === '-') return void (e.preventDefault(), (zoom = Math.max(0.1, zoom / 1.25)));
     if (mod && k === '0') return void (e.preventDefault(), (zoom = 1));
     if (mod) return;
+    if (e.key === 'Escape' && devOpen) return void (devOpen = false);
     if (e.key === 'Escape') {
       if (textSel) textSel = null;
       else if (cropDraft) cropDraft = null;
@@ -569,11 +571,20 @@
   }
 
   const fmtTime = (t: number) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+  // Console + network kept with this capture (DevTools was open), shown in a drawer under the image.
+  let devOpen = $state(false);
+  const devLabel = $derived.by(() => {
+    const c = capture?.dev?.counts;
+    if (!c) return '';
+    const bad = [c.errors && `${c.errors} error${c.errors === 1 ? '' : 's'}`, c.failed && `${c.failed} failed`].filter(Boolean).join(' · ');
+    return bad || 'Console · Network';
+  });
 </script>
 
 <svelte:window onkeydown={onKey} />
 
-<div class="app">
+<div class="app" class:dev-open={devOpen && !!capture?.dev}>
   <header>
     <div class="title">
       <img src="/icon/32.png" alt="" width="20" height="20" />
@@ -602,6 +613,12 @@
     </div>
     <div class="actions">
       <button class="quiet" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' })} title="Open Library">Library</button>
+      {#if capture?.dev}
+        <button class="quiet devbtn" class:bad={capture.dev.counts.errors || capture.dev.counts.failed} class:on={devOpen} onclick={() => (devOpen = !devOpen)} aria-expanded={devOpen} title="Console and network when this was captured">
+          <svg viewBox="0 0 16 16"><path d="M2.5 4.5 6 8l-3.5 3.5M8 12h5.5" /></svg>
+          {devLabel}
+        </button>
+      {/if}
       <span class="sep"></span>
       <button class="icon" onclick={undo} disabled={!canUndo} title="Undo (⌘Z)" aria-label="Undo">
         <svg viewBox="0 0 16 16"><path d="M5 4L2 7l3 3M2 7h8a4 4 0 0 1 0 8H7" /></svg>
@@ -829,9 +846,41 @@
       </dl>
     </section>
   </aside>
+
+  {#if devOpen && capture?.dev}
+    <div class="devdrawer">
+      <DevPanel snap={capture.dev} name={fileName(capture).replace(/\.png$/, '')} onclose={() => (devOpen = false)} {flash} />
+    </div>
+  {/if}
 </div>
 
 <style>
+  .app.dev-open {
+    grid-template: 52px minmax(0, 1fr) minmax(200px, 42vh) / 56px 1fr 280px;
+    grid-template-areas: 'head head head' 'rail stage panel' 'dev dev dev';
+  }
+  .devdrawer {
+    grid-area: dev;
+    min-height: 0;
+  }
+  .devbtn {
+    gap: 6px;
+  }
+  .devbtn svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .devbtn.bad {
+    color: var(--fail);
+  }
+  .devbtn.on {
+    background: var(--line);
+  }
   .app {
     display: grid;
     grid-template: 52px 1fr / 56px 1fr 280px;

@@ -1,7 +1,8 @@
 import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
-import { displayTitle, fileName, getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, setCaptureFlow, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { displayTitle, fileName, getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, setCaptureFlow, setDevSnapshot, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { buildSnapshot, fromConsoleApi, fromException, fromLog, type ConsoleEntry, type HarEntry } from '@/lib/devsnap';
 import { saveImage } from '@/lib/download';
 import { getPrefs } from '@/lib/prefs';
 import { applyAutoRedact } from '@/lib/redact-apply';
@@ -27,6 +28,14 @@ export default defineBackground(() => {
   });
   // A recording outlives a sleeping worker; put its badge back if the worker restarted mid-recording.
   void recSession().then((s) => s && badge(s));
+  // Prism's DevTools page connects while DevTools is open on a tab (SPEC §9).
+  browser.runtime.onConnect.addListener((port) => {
+    const m = port.name.match(/^prism-devtools:(\d+)$/);
+    if (!m) return;
+    const tabId = Number(m[1]);
+    devPorts.set(tabId, port);
+    port.onDisconnect.addListener(() => devPorts.get(tabId) === port && devPorts.delete(tabId));
+  });
 
   // The Library has no default shortcut (Chrome allows 4; SPEC §15.2), so it lives on the icon's menu.
   browser.runtime.onInstalled.addListener(() => {
@@ -40,7 +49,7 @@ export default defineBackground(() => {
 
   // Automated test build only: lets the harness do what the shortcut would (no human to press it).
   if (import.meta.env.MODE === 'test') {
-    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep, startRecording, stopRecording, pauseRecording } });
+    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep, startRecording, stopRecording, pauseRecording, fakeDevtools: (tabId: number, entries: HarEntry[] | null) => (entries ? fakeDevtools.set(tabId, entries) : fakeDevtools.delete(tabId)) } });
   }
 
   browser.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -82,12 +91,110 @@ const openLibrary = (from?: Browser.tabs.Tab, leave = false) => openPage('/libra
 
 // Every capture is saved (secrets hidden as removable **** layers, original untouched), then read by
 // OCR in the background so it becomes searchable. Returns what to copy.
-async function store(blob: Blob, meta: CaptureMeta, sensitive: Sensitive[] = []) {
+async function store(blob: Blob, meta: CaptureMeta, sensitive: Sensitive[] = [], tabId?: number) {
   const { rendered, edit, hidden } = await applyAutoRedact(blob, sensitive);
   const capture = await saveCapture(blob, meta, { edit, sensitive, rendered });
   void indexCaptures([capture.id]);
+  // DevTools open on that tab: keep its console + network as they were at the capture moment.
+  if (tabId !== undefined) void keepDevSnapshot(capture.id, tabId, meta.url);
   const flowStep = await addFlowStep(capture.id, meta);
   return { capture, rendered, hidden, flowStep };
+}
+
+// ── console + network snapshot (SPEC §9) ─────────────────────────────────────
+// Only for tabs with DevTools open. Network: exactly DevTools' Network panel, from Prism's DevTools
+// page. Console: exactly what Chrome holds, read by attaching the debugger for a moment *after* the
+// capture (so Chrome's "debugging" bar is never in the picture), then cut at the capture moment.
+
+const devPorts = new Map<number, Browser.runtime.Port>();
+const moments = new Map<number, number>(); // tab → when its last snapshot image was taken
+const markMoment = (tabId?: number) => tabId !== undefined && moments.set(tabId, Date.now());
+let harSeq = 0;
+// Test build only: stands in for the DevTools page, which automated tests can't open.
+const fakeDevtools = new Map<number, HarEntry[]>();
+
+function askHar(tabId: number): Promise<HarEntry[] | null> {
+  if (fakeDevtools.has(tabId)) return Promise.resolve(fakeDevtools.get(tabId)!);
+  const port = devPorts.get(tabId);
+  if (!port) return Promise.resolve(null);
+  const id = ++harSeq;
+  return new Promise((resolve) => {
+    const done = (entries: HarEntry[] | null) => {
+      port.onMessage.removeListener(onMsg);
+      resolve(entries);
+    };
+    const onMsg = (m: { type: string; id: number; entries: HarEntry[] }) => m.type === 'har' && m.id === id && done(m.entries);
+    port.onMessage.addListener(onMsg);
+    port.postMessage({ type: 'har', id });
+    setTimeout(() => done(null), 3000);
+  });
+}
+
+// Chrome replays the console it has kept for the page when a debugger enables Runtime and Log.
+async function readConsole(tabId: number): Promise<ConsoleEntry[]> {
+  const target = { tabId };
+  const out: ConsoleEntry[] = [];
+  type ApiCall = Parameters<typeof fromConsoleApi>[0];
+  const calls: { i: number; p: ApiCall }[] = [];
+  const onEvent = (src: { tabId?: number }, method: string, params?: object) => {
+    if (src.tabId !== tabId || !params) return;
+    if (method === 'Runtime.consoleAPICalled') calls.push({ i: out.push(fromConsoleApi(params as ApiCall)) - 1, p: params as ApiCall });
+    else if (method === 'Runtime.exceptionThrown') out.push(fromException(params as Parameters<typeof fromException>[0]));
+    else if (method === 'Log.entryAdded') out.push(fromLog(params as Parameters<typeof fromLog>[0]));
+  };
+  browser.debugger.onEvent.addListener(onEvent);
+  try {
+    await browser.debugger.attach(target, '1.3');
+    await browser.debugger.sendCommand(target, 'Runtime.enable');
+    await browser.debugger.sendCommand(target, 'Log.enable');
+    await new Promise((r) => setTimeout(r, 150)); // the replay arrives as events
+    // Replayed messages carry objects without their contents ("Object"); Chrome still holds the
+    // objects, so read their own properties while attached and print them as DevTools would.
+    for (const { i, p } of calls.slice(-200)) {
+      if (!p.args.some((a) => a.type === 'object' && a.objectId && !a.preview)) continue;
+      for (const a of p.args) if (a.type === 'object' && a.objectId && !a.preview && a.subtype !== 'null') a.preview = await previewOf(target, a.objectId, a.subtype);
+      out[i] = fromConsoleApi(p);
+    }
+  } finally {
+    browser.debugger.onEvent.removeListener(onEvent);
+    await browser.debugger.detach(target).catch(() => {});
+  }
+  return out;
+}
+
+// One level of an object's own properties, like DevTools' one-line preview: {id: 7, name: 'Jo'}.
+async function previewOf(target: { tabId: number }, objectId: string, subtype?: string) {
+  type Prop = { name: string; enumerable?: boolean; value?: { type: string; subtype?: string; value?: unknown; description?: string } };
+  try {
+    const r = (await browser.debugger.sendCommand(target, 'Runtime.getProperties', { objectId, ownProperties: true })) as { result: Prop[] };
+    const props = r.result.filter((p) => p.enumerable && p.value && !(subtype === 'array' && p.name === 'length'));
+    const shown = props.slice(0, 8).map((p) => ({
+      name: p.name,
+      type: p.value!.type,
+      value: p.value!.type === 'object' ? (p.value!.subtype === 'null' ? 'null' : (p.value!.description ?? 'Object')) : String(p.value!.value ?? p.value!.description),
+    }));
+    return { properties: shown, overflow: props.length > 8 };
+  } catch {
+    return undefined;
+  }
+}
+
+async function keepDevSnapshot(captureId: string, tabId: number, pageUrl: string) {
+  const at = moments.get(tabId) ?? Date.now();
+  try {
+    const har = await askHar(tabId);
+    if (!har) return; // DevTools isn't open on this tab: a plain screenshot
+    const consoleEntries = await readConsole(tabId).catch(async (e) => {
+      await log({ spike: 'record', ok: false, detail: `Console not read: ${String(e)}`, url: pageUrl });
+      return [] as ConsoleEntry[];
+    });
+    const snap = buildSnapshot(at, pageUrl, consoleEntries, har);
+    await setDevSnapshot(captureId, snap);
+    await log({ spike: 'devtools', ok: true, detail: `${snap.console.length} console · ${snap.network.length} requests · ${snap.counts.errors} errors · ${snap.counts.failed} failed`, url: pageUrl });
+    await browser.tabs.sendMessage(tabId, { type: 'dev-saved', id: captureId, counts: snap.counts }, { frameId: 0 }).catch(() => {});
+  } catch (e) {
+    await log({ spike: 'devtools', ok: false, detail: `Snapshot failed: ${String(e)}`, url: pageUrl });
+  }
 }
 
 // ── flows (SPEC §7) ──────────────────────────────────────────────────────────
@@ -138,6 +245,7 @@ async function takeStep(tab: Browser.tabs.Tab) {
     await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await prepareTab(tab.id!);
     const snapshot = await captureVisible(tab.windowId!);
+    markMoment(tab.id); // the picture is this moment; so is the console + network snapshot
     await sendToTab(tab.id!, { type: 'step', snapshot });
   } catch (e) {
     await log({ spike: 'clipboard', ok: false, detail: `Flow step failed: ${String(e)}`, url: tab.url });
@@ -429,6 +537,7 @@ async function openOverlay(tab: Browser.tabs.Tab, t0: number, then?: 'visible' |
     await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await prepareTab(tab.id!);
     const snapshot = await captureVisible(tab.windowId!);
+    markMoment(tab.id); // the picture is this moment; so is the console + network snapshot
     await sendToTab(tab.id!, { type: 'open', snapshot, t0, then });
   } catch (e) {
     await log({ spike: 'latency', ok: false, detail: `Could not open on this page: ${String(e)}`, url: tab.url });
@@ -440,6 +549,7 @@ async function repeatLastArea(tab: Browser.tabs.Tab) {
     await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await prepareTab(tab.id!);
     const snapshot = await captureVisible(tab.windowId!);
+    markMoment(tab.id); // the picture is this moment; so is the console + network snapshot
     await sendToTab(tab.id!, { type: 'repeat', snapshot });
   } catch (e) {
     await log({ spike: 'area', ok: false, detail: `Repeat failed: ${String(e)}`, url: tab.url });
@@ -455,10 +565,11 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return;
     }
     case 'save': {
-      const { capture, rendered, hidden, flowStep } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive);
+      const { capture, rendered, hidden, flowStep } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive, sender.tab?.id);
       return { id: capture.id, dataUrl: hidden ? await blobToDataUrl(rendered) : msg.dataUrl, ms: 0, hidden, flowStep } satisfies Saved;
     }
     case 'capture-visible':
+      markMoment(sender.tab?.id); // delayed capture: the moment is now
       return captureVisible(tab.windowId!);
     case 'full-page':
       return fullPage(tab, msg.meta, msg.target);
@@ -579,6 +690,7 @@ function scrollPositions(m: PageMetrics): number[] {
 // The same engine captures a whole page or one scrolling box (SPEC §6 "Scrollable element").
 async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta, target: ScrollTarget): Promise<Saved> {
   const t0 = performance.now();
+  markMoment(tab.id);
   let result: { blob: Blob; scale: number; m: PageMetrics };
   try {
     result = await fullPageB(tab, target);
@@ -588,7 +700,7 @@ async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta, target: Scroll
   }
   const { blob, scale, m } = result;
   const sensitive = toImage(m.found, { x: 0, y: 0, width: m.clip.width, height: m.scrollHeight }, scale);
-  const { capture, rendered, hidden, flowStep } = await store(blob, { ...meta, scale }, sensitive);
+  const { capture, rendered, hidden, flowStep } = await store(blob, { ...meta, scale }, sensitive, tab.id);
   return { id: capture.id, dataUrl: await blobToDataUrl(rendered), ms: Math.round(performance.now() - t0), hidden, flowStep };
 }
 

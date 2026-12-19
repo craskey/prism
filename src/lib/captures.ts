@@ -1,6 +1,7 @@
 // Every capture Prism takes, stored locally (SPEC §11, §15.3 subset for v0.1).
 
 import type { OcrLines } from './livetext';
+import type { DevSnapshot } from './devsnap';
 import type { Sensitive } from './redact';
 // Blobs live in IndexedDB for now; the Library step decides on OPFS.
 
@@ -51,6 +52,8 @@ export type Capture = CaptureMeta & {
   flowId?: string;
   // A screen recording (SPEC §8): `blob` is the video, `thumb` its first frame, `trim` what Save keeps.
   video?: { duration: number; mime: string; trim?: { start: number; end: number } };
+  // Console + network at the capture moment, when DevTools was open on the tab (SPEC §9).
+  dev?: DevSnapshot;
   deletedAt?: number;
 };
 
@@ -155,6 +158,7 @@ export async function listCaptures(): Promise<Capture[]> {
 
 export const setCaptureFlow = (id: string, flowId: string) => update(id, { flowId });
 export const setOcr = (id: string, ocrText: string, ocrLines: OcrLines) => update(id, { ocrText, ocrLines });
+export const setDevSnapshot = (id: string, dev: DevSnapshot) => update(id, { dev });
 // An empty name goes back to the default (heading, then page title).
 export const setTitle = (id: string, title: string) => update(id, { title: title.trim() || undefined });
 export const setThumb = (id: string, thumb: Blob) => update(id, { thumb });

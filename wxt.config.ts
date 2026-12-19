@@ -18,6 +18,8 @@ export default defineConfig({
       'contextMenus',
       'downloads',
       'favicon',
+      // Console snapshot (SPEC §9): attached for a moment after a capture, only on tabs with DevTools open.
+      'debugger',
     ],
     // OCR runs Tesseract compiled to WebAssembly, bundled with the extension (SPEC §12: offline).
     content_security_policy: {

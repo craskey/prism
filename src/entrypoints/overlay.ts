@@ -809,6 +809,15 @@ function mount() {
         fpRestore();
         sendResponse(true);
         return;
+      case 'dev-saved': {
+        // DevTools was open: say what was kept with this capture, on its thumbnail.
+        const el = thumbs.querySelector<HTMLElement>(`.thumb[data-id="${msg.id}"] .status`);
+        if (!el) return;
+        const { errors, failed } = msg.counts;
+        const bad = [errors && `${errors} error${errors === 1 ? '' : 's'}`, failed && `${failed} failed`].filter(Boolean).join(' · ');
+        el.insertAdjacentHTML('beforeend', `<span class="dev${bad ? ' bad' : ''}" title="Console and network kept with this capture">Console + network${bad ? ` · ${bad}` : ' kept'}</span>`);
+        return;
+      }
     }
   });
 }
