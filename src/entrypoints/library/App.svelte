@@ -150,9 +150,12 @@
 
   // Search results keep their ranking and Trash its order, so neither is grouped. A site view
   // is already one site, so "by site" groups it by date.
+  // Inside one site there's nothing to group by site: that view uses date (and the menu says so).
+  const grouping = $derived<Group>(view.kind === 'site' && groupBy === 'site' ? 'date' : groupBy);
+  const groupChoices = $derived(([['date', 'Date'], ['site', 'Site'], ['none', 'None']] as const).filter(([g]) => !(g === 'site' && view.kind === 'site')));
   const grouped = $derived.by(() => {
-    if (query.trim() || view.kind === 'trash' || groupBy === 'none') return [{ label: '', items: shown }];
-    const by = view.kind === 'site' ? 'date' : groupBy;
+    if (query.trim() || view.kind === 'trash' || grouping === 'none') return [{ label: '', items: shown }];
+    const by = grouping;
     const groups = new Map<string, Capture[]>();
     for (const c of shown) {
       const key = by === 'date' ? dateGroup(c.createdAt) : c.domain || (c.kind === 'pasted' ? 'Pasted' : 'Other');
@@ -614,8 +617,8 @@
           {#if viewMenu}
             <div class="menu" role="menu" transition:fly={{ y: -4, duration: 120 }}>
               <p>Group by</p>
-              {#each [['date', 'Date'], ['site', 'Site'], ['none', 'None']] as [g, label] (g)}
-                <button role="menuitemradio" aria-checked={groupBy === g} onclick={() => setGroupBy(g as Group)}><i class:on={groupBy === g}></i>{label}</button>
+              {#each groupChoices as [g, label] (g)}
+                <button role="menuitemradio" aria-checked={grouping === g} onclick={() => setGroupBy(g)}><i class:on={grouping === g}></i>{label}</button>
               {/each}
               <p>Order</p>
               {#each [['newest', 'Newest first'], ['oldest', 'Oldest first']] as [o, label] (o)}

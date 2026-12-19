@@ -260,4 +260,12 @@ test('group by date or site, remembered', async ({ page, prism, context }) => {
   await expect(lib.getByRole('menuitemradio', { name: 'Site' })).toHaveAttribute('aria-checked', 'true');
   await lib.getByRole('menuitemradio', { name: 'None' }).click();
   await expect(lib.getByRole('heading', { level: 3 })).toHaveCount(0);
+  // Inside one site, "by site" isn't offered; that view groups by date.
+  await lib.getByRole('menuitemradio', { name: 'Site' }).click();
+  await lib.keyboard.press('Escape');
+  await lib.getByRole('button', { name: /^localhost:5174/ }).click();
+  await expect(lib.getByRole('heading', { name: /^Today/ })).toBeVisible();
+  await lib.getByRole('button', { name: 'View', exact: true }).click();
+  await expect(lib.getByRole('menuitemradio', { name: 'Site' })).toHaveCount(0);
+  await expect(lib.getByRole('menuitemradio', { name: 'Date' })).toHaveAttribute('aria-checked', 'true');
 });
