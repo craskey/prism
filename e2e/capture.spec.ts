@@ -246,3 +246,23 @@ test.describe('after capture', () => {
     expect((await library).url()).toContain('/library.html');
   });
 });
+
+test('colour picker: C copies the colour under the cursor, captures nothing, overlay stays open', async ({ page, prism }) => {
+  await page.goto(LONG);
+  await page.waitForTimeout(200);
+  await prism.open(page);
+  await page.mouse.move(40, 40); // the dark sticky header
+  await page.mouse.move(42, 42);
+  await page.waitForTimeout(150);
+  await page.evaluate(() => navigator.clipboard.writeText('before'));
+  const t = Date.now();
+  await page.keyboard.press('c');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toMatch(/^#[0-9A-F]{6}$/);
+  const hex = await page.evaluate(() => navigator.clipboard.readText());
+  const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  expect(near(rgb, HEADER_RGB)).toBe(true);
+  // Still picking: no capture happened, and Esc closes the overlay as usual.
+  await page.waitForTimeout(400);
+  expect((await prism.log()).some((e) => e.spike === 'clipboard' && e.at > t)).toBe(false);
+  await page.keyboard.press('Escape');
+});

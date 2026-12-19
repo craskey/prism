@@ -89,7 +89,7 @@ function mount() {
     <div class="dim"></div>
     <div class="sel" hidden><span class="size mono"></span></div>
     <div class="hl" hidden><span class="mono"></span></div>
-    <div class="loupe" hidden><canvas width="15" height="15"></canvas><div class="info mono"><span class="xy"></span><span><i class="chip"></i><b class="hex"></b></span></div></div>
+    <div class="loupe" hidden><canvas width="15" height="15"></canvas><div class="info mono"><span class="xy"></span><span><i class="chip"></i><b class="hex"></b></span></div><div class="pick"><kbd>C</kbd> copy color</div></div>
     <div class="bar" role="toolbar" aria-label="Prism capture">
       <button data-a="area" title="Drag to select an area">${ICON.area}Area</button>
       <button data-a="element" title="Pick an element (Space)">${ICON.element}Element <kbd>␣</kbd></button>
@@ -119,6 +119,8 @@ function mount() {
   const loupeXY = $<HTMLSpanElement>('.loupe .xy');
   const loupeHex = $<HTMLElement>('.loupe .hex');
   const loupeChip = $<HTMLElement>('.loupe .chip');
+  const loupePick = $<HTMLElement>('.loupe .pick');
+  let pickTimer: ReturnType<typeof setTimeout> | undefined;
   const bar = $<HTMLDivElement>('.bar');
   const hint = $<HTMLDivElement>('.hint');
   const delayLabel = $<HTMLSpanElement>('.delay-label');
@@ -406,7 +408,7 @@ function mount() {
     loupeChip.style.background = hex;
     loupeXY.textContent = `${Math.round(pointer.x)}, ${Math.round(pointer.y)}`;
     const left = pointer.x + 24 + 120 > innerWidth ? pointer.x - 24 - 120 : pointer.x + 24;
-    const top = pointer.y + 24 + 150 > innerHeight ? pointer.y - 24 - 150 : pointer.y + 24;
+    const top = pointer.y + 24 + 176 > innerHeight ? pointer.y - 24 - 176 : pointer.y + 24; // magnifier + colour + "C copy"
     Object.assign(loupe.style, { left: `${left}px`, top: `${top}px` });
     loupe.hidden = false;
   }
@@ -547,7 +549,19 @@ function mount() {
             armDelay();
             return true;
           case 'c':
-            if (mode === 'area' && hex) void navigator.clipboard.writeText(hex);
+            // Copies the colour under the cursor and says so; the overlay stays open for more.
+            if (mode === 'area' && hex) {
+              const picked = hex;
+              void navigator.clipboard.writeText(picked).then(() => {
+                loupePick.classList.add('done');
+                loupePick.textContent = `Copied ${picked} ✓`;
+                clearTimeout(pickTimer);
+                pickTimer = setTimeout(() => {
+                  loupePick.classList.remove('done');
+                  loupePick.innerHTML = '<kbd>C</kbd> copy color';
+                }, 1400);
+              });
+            }
             return true;
           case 'ArrowUp': {
             const el = hit?.el;

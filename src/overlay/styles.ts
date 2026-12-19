@@ -51,6 +51,10 @@ export const CSS = /* css */ `
 }
 .loupe .info b { color: var(--text); font-weight: 500; }
 .loupe .chip { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 4px; border: 1px solid rgba(255,255,255,.2); }
+.loupe .pick { margin-top: 4px; padding: 3px 6px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line);
+  font-size: 11px; color: var(--muted); width: max-content; }
+.loupe .pick kbd { font: 10px/1 var(--mono); color: var(--text); padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; }
+.loupe .pick.done { color: var(--pass, #3DF5B0); border-color: currentColor; }
 
 /* Command bar. */
 .bar {
