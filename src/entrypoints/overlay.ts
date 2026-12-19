@@ -7,6 +7,7 @@ import type { PageMetrics, Rect, Saved, ScrollTarget, ToBackground, ToOverlay } 
 import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
+import { forClipboard } from '@/lib/prefs';
 import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
 
 declare global {
@@ -192,9 +193,10 @@ function mount() {
   }
 
   // Clipboard write starts inside the gesture with a promised blob, so activation survives slow work (R2).
-  function clipboardFor(blob: Promise<Blob>) {
+  // `s` is the capture's scale: high-DPI captures are copied at screen size (prefs).
+  function clipboardFor(blob: Promise<Blob>, s = scale) {
     return navigator.clipboard
-      .write([new ClipboardItem({ 'image/png': blob })])
+      .write([new ClipboardItem({ 'image/png': blob.then((b) => forClipboard(b, s)) })])
       .then(() => ({ ok: true as const, error: '' }))
       .catch((e: unknown) => ({ ok: false as const, error: String(e) }));
   }
@@ -583,6 +585,7 @@ function mount() {
   <div class="menu" hidden><button data-t="text">Copy text</button><button data-t="env">Copy environment</button><button data-t="library">Open Library <kbd>L</kbd></button><button data-t="delete">Delete</button></div>
 </div>`;
     const blob = base64ToBlob(dataUrl);
+    const thumbScale = scale; // this capture's scale, for later Copy clicks
     const canvas = el.querySelector('canvas')!;
     void createImageBitmap(blob).then((bmp) => {
       // Cover-fit from the top, like a scrolled preview.
@@ -605,7 +608,7 @@ function mount() {
       const t = (e.target as Element).closest('button')?.dataset.t;
       if (t !== 'more') menu.hidden = true;
       if (t === 'copy') {
-        const c = await clipboardFor(Promise.resolve(blob));
+        const c = await clipboardFor(Promise.resolve(blob), thumbScale);
         status.className = `status${c.ok ? '' : ' fail'}`;
         status.innerHTML = `<b>${c.ok ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>`;
       }

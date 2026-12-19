@@ -1,12 +1,17 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
+  import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
   import { AUTO_BLUR, type Sensitive } from '@/lib/redact';
   import { PAINTS, getMaskPaint, isCovered, maskLayer, paintLayer, reblur, setMaskPaint } from '@/lib/redact-apply';
   import {
     COLORS,
+    FRAMES,
     MARKERS,
+    frameCss,
+    frameMetrics,
+    type Frame,
     bounds,
     exportPng,
     hitTest,
@@ -53,6 +58,22 @@
   let marker = $state(MARKERS[0]!); // highlighter ink, separate from the pen colour
   let paint = $state(PAINTS[0]!); // Mask tool colour, remembered
   void getMaskPaint().then((p) => (paint = p));
+
+  // The editor opens the way you left it: same tool, colour, size and marker ink.
+  let prefsLoaded = false;
+  void getPrefs().then(({ editor: e }) => {
+    if (e) {
+      if (TOOLS.some((t) => t.id === e.tool) && e.tool !== 'crop') tool = e.tool as Tool;
+      if (COLORS.includes(e.color)) color = e.color;
+      if (e.sizeIndex >= 0 && e.sizeIndex < 3) sizeIndex = e.sizeIndex;
+      if (MARKERS.includes(e.marker)) marker = e.marker;
+    }
+    prefsLoaded = true;
+  });
+  $effect(() => {
+    const next = { tool, color, sizeIndex, marker };
+    if (prefsLoaded) void setPrefs({ editor: next });
+  });
   let sizeIndex = $state(1);
   let selectedId = $state<string | null>(null);
 
@@ -75,7 +96,9 @@
 
   const full = $derived<Box>(capture ? { x: 0, y: 0, width: capture.width, height: capture.height } : { x: 0, y: 0, width: 1, height: 1 });
   const view = $derived<Box>(tool === 'crop' ? full : (doc.crop ?? full));
-  const fit = $derived(Math.min(1, (wrapW - 64) / (view.width / dpr), (wrapH - 64) / (view.height / dpr)));
+  // With a frame on, the preview shows it, so fit the framed size.
+  const framePad = $derived(doc.frame && tool !== 'crop' ? frameMetrics(view.width, view.height).pad : 0);
+  const fit = $derived(Math.min(1, (wrapW - 64) / ((view.width + framePad * 2) / dpr), (wrapH - 64) / ((view.height + framePad * 2) / dpr)));
   const cssW = $derived(Math.max(1, (view.width / dpr) * fit * zoom));
   const cssH = $derived(Math.max(1, (view.height / dpr) * fit * zoom));
   const px = $derived(view.width / cssW); // image pixels per screen pixel, for handle sizes
@@ -382,6 +405,10 @@
     tool = 'select';
   }
 
+  function setFrame(f: Frame | null) {
+    if ((doc.frame ?? null) !== f) commit({ ...doc, frame: f });
+  }
+
   function resetCrop() {
     commit({ ...doc, crop: null });
   }
@@ -428,7 +455,7 @@
     if (pendingSecrets.length && !force) return void (gate = 'copy');
     gate = null;
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': exportPng(img, $state.snapshot(doc) as Doc) })]);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': exportPng(img, $state.snapshot(doc) as Doc).then((b) => forClipboard(b, dpr)) })]);
       flash('Copied. Paste anywhere.');
     } catch (e) {
       flash(`Not copied: ${String(e)}`);
@@ -567,7 +594,15 @@
     {#if missing}
       <p class="empty">This capture isn't here anymore.</p>
     {:else if capture}
-      <div class="canvas" style="width:{cssW}px;height:{cssH}px">
+      <div
+        class="frame"
+        class:on={!!framePad}
+        style={framePad ? `padding:${(framePad / view.width) * cssW}px;background:${frameCss(doc.frame!)}` : ''}
+      >
+      <div
+        class="canvas"
+        style="width:{cssW}px;height:{cssH}px{framePad ? `;border-radius:${(frameMetrics(view.width, view.height).radius / view.width) * cssW}px` : ''}"
+      >
         <svg
           bind:this={svg}
           class="tool-{tool}"
@@ -626,6 +661,7 @@
             placeholder="Type…"
           ></textarea>
         {/if}
+      </div>
       </div>
       {#if tool === 'crop'}
         <div class="crop-bar">
@@ -695,6 +731,17 @@
     </section>
 
     <section>
+      <h2>Frame</h2>
+      <div class="frames" role="radiogroup" aria-label="Frame">
+        <button class="frame-chip none" class:on={!doc.frame} onclick={() => setFrame(null)} role="radio" aria-checked={!doc.frame} aria-label="No frame" title="No frame"></button>
+        {#each Object.keys(FRAMES) as f (f)}
+          <button class="frame-chip" class:on={doc.frame === f} style="background:{frameCss(f as Frame)}" onclick={() => setFrame(f as Frame)} role="radio" aria-checked={doc.frame === f} aria-label="{f} frame" title="{f[0]!.toUpperCase()}{f.slice(1)}"></button>
+        {/each}
+      </div>
+      <p class="muted small hint">Padding, background and a soft shadow, for screenshots you share.</p>
+    </section>
+
+    <section>
       <h2>Privacy</h2>
       {#if !sensitive.length}
         <p class="muted small">Nothing sensitive found when this was captured.</p>
@@ -724,7 +771,7 @@
       {/if}
     </section>
 
-    {#if capture}
+    {#if capture?.url}
       <section>
         <h2>Environment</h2>
         <dl class="env">
@@ -913,6 +960,34 @@
     background:
       radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted) 18%, transparent) 1px, transparent 0) 0 0 / 16px 16px,
       var(--ink);
+  }
+  .frame.on {
+    box-sizing: content-box;
+    border-radius: 4px;
+  }
+  .frame.on .canvas {
+    overflow: hidden;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28);
+  }
+  .frames {
+    display: flex;
+    gap: 8px;
+  }
+  .frame-chip {
+    width: 40px;
+    height: 28px;
+    padding: 0;
+    border-radius: 6px;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 18%, transparent);
+  }
+  .frame-chip.none {
+    background:
+      linear-gradient(135deg, transparent 46%, color-mix(in srgb, var(--muted) 70%, transparent) 46% 54%, transparent 54%),
+      var(--surface);
+  }
+  .frame-chip.on {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
   }
   .canvas {
     position: relative;

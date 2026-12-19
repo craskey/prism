@@ -22,7 +22,22 @@ export type Layer =
   | (Base & { type: 'mask'; box: Box; bg: string; fg: string })
   | (Base & { type: 'paint'; box: Box });
 
-export type Doc = { layers: Layer[]; crop: Box | null };
+// A share-ready frame around the export: padding, background, rounded corners, soft shadow.
+export type Frame = 'soft' | 'dark' | 'spectrum';
+export const FRAMES: Record<Frame, string[]> = {
+  soft: ['#EEF2FF', '#F7EEFF'],
+  dark: ['#1C1C24', '#0B0B0F'],
+  spectrum: ['#5EE0FF', '#5B7CFF', '#7A4DFF'],
+};
+
+export type Doc = { layers: Layer[]; crop: Box | null; frame?: Frame | null };
+
+// Frame geometry, relative to the image so it looks the same at any size.
+export function frameMetrics(w: number, h: number) {
+  return { pad: Math.round(Math.max(w, h) * 0.055), radius: Math.max(6, Math.round(Math.min(w, h) * 0.018)) };
+}
+
+export const frameCss = (f: Frame) => `linear-gradient(135deg, ${FRAMES[f].join(', ')})`;
 
 export const COLORS = ['#FF3B30', '#FFB020', '#3DF5B0', '#6B8AFF', '#ECECF1', '#0E0E12'];
 // Marker inks: light enough that text stays readable through them.
@@ -203,7 +218,8 @@ export function moved(l: Layer, dx: number, dy: number): Layer {
 }
 
 // Flatten original + layers (+ crop) into a PNG.
-export async function exportPng(img: ImageBitmap, doc: Doc): Promise<Blob> {
+// `withFrame: false` gives the picture alone (used where coordinates must line up, e.g. Live Text).
+export async function exportPng(img: ImageBitmap, doc: Doc, withFrame = true): Promise<Blob> {
   const crop = doc.crop ?? { x: 0, y: 0, width: img.width, height: img.height };
   const canvas = new OffscreenCanvas(Math.round(crop.width), Math.round(crop.height));
   const ctx = canvas.getContext('2d')!;
@@ -220,5 +236,34 @@ export async function exportPng(img: ImageBitmap, doc: Doc): Promise<Blob> {
       URL.revokeObjectURL(url);
     }
   }
+  if (doc.frame && withFrame) return framed(canvas, doc.frame);
   return canvas.convertToBlob({ type: 'image/png' });
+}
+
+async function framed(inner: OffscreenCanvas, frame: Frame): Promise<Blob> {
+  const { width: w, height: h } = inner;
+  const { pad, radius } = frameMetrics(w, h);
+  const out = new OffscreenCanvas(w + pad * 2, h + pad * 2);
+  const ctx = out.getContext('2d')!;
+  const g = ctx.createLinearGradient(0, 0, out.width, out.height);
+  FRAMES[frame].forEach((c, i, all) => g.addColorStop(i / (all.length - 1), c));
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, out.width, out.height);
+  // Shadow from a filled shape, then the image clipped to the same rounded shape on top.
+  ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.28)';
+  ctx.shadowBlur = pad * 0.5;
+  ctx.shadowOffsetY = pad * 0.15;
+  ctx.fillStyle = '#000';
+  ctx.beginPath();
+  ctx.roundRect(pad, pad, w, h, radius);
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(pad, pad, w, h, radius);
+  ctx.clip();
+  ctx.drawImage(inner, pad, pad);
+  ctx.restore();
+  return out.convertToBlob({ type: 'image/png' });
 }

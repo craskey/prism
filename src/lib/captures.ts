@@ -11,7 +11,7 @@ export type Env = {
   dpr: number;
 };
 
-export type CaptureKind = 'area' | 'element' | 'visible' | 'full-page' | 'scroll' | 'delayed' | 'repeat';
+export type CaptureKind = 'area' | 'element' | 'visible' | 'full-page' | 'scroll' | 'delayed' | 'repeat' | 'pasted';
 
 export type CaptureMeta = {
   kind: CaptureKind;
@@ -23,7 +23,7 @@ export type CaptureMeta = {
 };
 
 // Editor state, stored beside the untouched original (SPEC §5.3: non-destructive).
-export type Edit = { layers: unknown[]; crop: { x: number; y: number; width: number; height: number } | null };
+export type Edit = { layers: unknown[]; crop: { x: number; y: number; width: number; height: number } | null; frame?: string | null };
 
 export type Capture = CaptureMeta & {
   id: string;
@@ -123,6 +123,28 @@ export const deleteForever = (id: string) => run('readwrite', (s) => s.delete(id
 export async function purgeTrash(now = Date.now()) {
   const cutoff = now - TRASH_DAYS * 24 * 60 * 60 * 1000;
   for (const c of await listCaptures()) if (c.deletedAt && c.deletedAt < cutoff) await deleteForever(c.id);
+}
+
+// Pixels per CSS pixel of an image from elsewhere. PNGs record their resolution (pHYs chunk):
+// macOS screenshots say 144 DPI, i.e. retina 2×. Anything else is taken at 1×.
+export async function imageScale(blob: Blob): Promise<number> {
+  if (blob.type !== 'image/png') return 1;
+  const b = new Uint8Array(await blob.slice(0, 512).arrayBuffer());
+  for (let i = 8; i + 21 < b.length; ) {
+    const len = ((b[i]! << 24) | (b[i + 1]! << 16) | (b[i + 2]! << 8) | b[i + 3]!) >>> 0;
+    const type = String.fromCharCode(b[i + 4]!, b[i + 5]!, b[i + 6]!, b[i + 7]!);
+    if (type === 'pHYs') {
+      const ppm = ((b[i + 8]! << 24) | (b[i + 9]! << 16) | (b[i + 10]! << 8) | b[i + 11]!) >>> 0;
+      if (b[i + 16] !== 1) return 1; // resolution not in metres: unknown
+      // 1× is 72 DPI on macOS and 96 DPI on Windows, so map the common values rather than divide:
+      // 144 (Mac 2×) and 192 (Windows 2×) are both 2×.
+      const dpi = ppm * 0.0254;
+      return dpi < 110 ? 1 : dpi < 200 ? 2 : Math.round(dpi / 96);
+    }
+    if (type === 'IDAT') break;
+    i += 12 + len;
+  }
+  return 1;
 }
 
 // Readable name without AI: the page title minus a trailing " – Site" suffix.

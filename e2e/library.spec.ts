@@ -111,3 +111,69 @@ test('space previews, escape closes', async ({ page, prism, context }) => {
   await lib.keyboard.press('Escape');
   await expect(lib.getByRole('dialog')).toHaveCount(0);
 });
+
+// A 400×200 "retina" capture (scale 2) made directly in the extension.
+async function retinaCapture(prism: any) {
+  await prism.sw.evaluate(async () => {
+    const c = new OffscreenCanvas(400, 200);
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#3366ff';
+    x.fillRect(0, 0, 400, 200);
+    const blob = await c.convertToBlob({ type: 'image/png' });
+    await (globalThis as any).__prismTest.store(blob, {
+      kind: 'area',
+      url: 'http://localhost:5174/retina',
+      pageTitle: 'Retina test',
+      env: { browser: 'test', os: 'test', viewport: [200, 100], dpr: 2 },
+      scale: 2,
+    });
+  });
+}
+
+async function clipboardImageSize(reader: Page) {
+  await reader.bringToFront();
+  return reader.evaluate(async () => {
+    const bmp = await createImageBitmap(await (await navigator.clipboard.read())[0]!.getType('image/png'));
+    return [bmp.width, bmp.height];
+  });
+}
+
+test('retina captures copy at screen size; the setting turns it off', async ({ page, prism, context }) => {
+  await page.goto(PARENT);
+  await retinaCapture(prism);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Meta+c');
+  await expect(lib.getByRole('status')).toHaveText('Copied. Paste anywhere.');
+  expect(await clipboardImageSize(page)).toEqual([200, 100]);
+
+  await lib.bringToFront();
+  await lib.getByRole('button', { name: 'Settings' }).click();
+  await lib.getByRole('checkbox', { name: /Copy at screen size/ }).uncheck();
+  await lib.keyboard.press('Escape');
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Meta+c');
+  await page.waitForTimeout(300);
+  expect(await clipboardImageSize(page)).toEqual([400, 200]);
+});
+
+test('pasting an image into the Library adds it, ready to edit', async ({ page, prism, context }) => {
+  await page.goto(PARENT);
+  const lib = await openLibrary(prism, context);
+  await expect(lib.getByText('No captures yet.')).toBeVisible();
+  await lib.evaluate(async () => {
+    const c = new OffscreenCanvas(120, 80);
+    const x = c.getContext('2d')!;
+    x.fillStyle = '#ff2a9d';
+    x.fillRect(0, 0, 120, 80);
+    await navigator.clipboard.write([new ClipboardItem({ 'image/png': await c.convertToBlob({ type: 'image/png' }) })]);
+  });
+  await lib.keyboard.press('Meta+v');
+  await expect(cards(lib)).toHaveCount(1);
+  await expect(cards(lib).first()).toHaveAccessibleName('Pasted image');
+  await expect(lib.getByRole('status')).toHaveText('Added. Press E to edit.');
+  const editor = context.waitForEvent('page');
+  await lib.keyboard.press('e');
+  expect((await editor).url()).toContain('/editor.html#');
+});

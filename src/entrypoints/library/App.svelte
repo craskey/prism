@@ -6,11 +6,14 @@
     deleteForever,
     displayTitle,
     listCaptures,
+    imageScale,
     restoreCapture,
+    saveCapture,
     trashCapture,
     type Capture,
   } from '@/lib/captures';
   import { exportPng, type Doc } from '@/editor/doc';
+  import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
   type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
@@ -98,11 +101,11 @@
   }
 
   // Exports with edits applied, so what you copy is what you see.
-  async function rendered(c: Capture): Promise<Blob> {
-    if (!c.edit || (!c.edit.layers.length && !c.edit.crop)) return c.blob;
+  async function rendered(c: Capture, withFrame = true): Promise<Blob> {
+    if (!c.edit || (!c.edit.layers.length && !c.edit.crop && !(withFrame && c.edit.frame))) return c.blob;
     const bmp = await createImageBitmap(c.blob);
     try {
-      return await exportPng(bmp, c.edit as Doc);
+      return await exportPng(bmp, c.edit as Doc, withFrame);
     } finally {
       bmp.close();
     }
@@ -110,7 +113,7 @@
 
   async function copy(c: Capture) {
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': rendered(c) })]);
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': rendered(c).then((b) => forClipboard(b, c.scale ?? c.env.dpr ?? 1)) })]);
       flash('Copied. Paste anywhere.');
     } catch (e) {
       flash(`Not copied: ${String(e)}`);
@@ -164,7 +167,8 @@
     pvLines = c.ocrLines ?? null;
     if (!pvLines) void ocrNow(c).then((lines) => previewId === c.id && (pvLines = lines));
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    previewUrl = URL.createObjectURL(await rendered(c));
+    // Without the frame: the preview lines up with OCR word boxes for Live Text.
+    previewUrl = URL.createObjectURL(await rendered(c, false));
   }
 
   function closePreview() {
@@ -240,6 +244,51 @@
     return Math.max(1, Math.round(gridEl.clientWidth / (first.offsetWidth + 16)));
   }
 
+  // ── bring images in: paste (⌘V) or drop files ──────────────────────────────
+
+  async function importImages(files: File[]) {
+    const images = files.filter((f) => f.type.startsWith('image/'));
+    if (!images.length) return;
+    let last: Capture | null = null;
+    for (const f of images) {
+      const uad = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+      last = await saveCapture(f, {
+        kind: 'pasted',
+        url: '',
+        pageTitle: f.name && f.name !== 'image.png' ? f.name.replace(/\.[a-z0-9]+$/i, '') : 'Pasted image',
+        env: { browser: '', os: uad?.platform ?? '', viewport: [innerWidth, innerHeight], dpr: devicePixelRatio },
+        scale: await imageScale(f),
+      });
+    }
+    void browser.runtime.sendMessage({ to: 'bg', type: 'index' });
+    setView({ kind: 'all' });
+    query = '';
+    await refresh();
+    selectedId = last!.id;
+    flash(images.length === 1 ? 'Added. Press E to edit.' : `Added ${images.length} images.`);
+  }
+
+  function onPaste(e: ClipboardEvent) {
+    if (document.activeElement === searchEl) return; // pasting into search is just text
+    const files = [...(e.clipboardData?.files ?? [])];
+    if (files.some((f) => f.type.startsWith('image/'))) {
+      e.preventDefault();
+      void importImages(files);
+    }
+  }
+
+  let dropping = $state(false);
+
+  // ── settings (kept to what matters) ─────────────────────────────────────────
+
+  let settingsOpen = $state(false);
+  let copyAtScreenSize = $state(true);
+  void getPrefs().then((p) => (copyAtScreenSize = p.copyAtScreenSize));
+  function toggleScreenSize() {
+    copyAtScreenSize = !copyAtScreenSize;
+    void setPrefs({ copyAtScreenSize });
+  }
+
   // ── keyboard (SPEC §5.6) ───────────────────────────────────────────────────
 
   function onKey(e: KeyboardEvent) {
@@ -292,7 +341,7 @@
   function daysLeft(c: Capture) {
     return Math.max(0, TRASH_DAYS - Math.floor((Date.now() - (c.deletedAt ?? 0)) / 86400000));
   }
-  const KIND: Record<string, string> = { scroll: 'Scrolling box', 'full-page': 'Full page', element: 'Element', area: 'Area', visible: 'Visible', delayed: 'Delayed', repeat: 'Area' };
+  const KIND: Record<string, string> = { pasted: 'Pasted', scroll: 'Scrolling box', 'full-page': 'Full page', element: 'Element', area: 'Area', visible: 'Visible', delayed: 'Delayed', repeat: 'Area' };
   // Chrome's favicon cache for extensions (needs the "favicon" permission).
   const favicon = (url: string) => `${location.origin}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`;
 
@@ -311,7 +360,23 @@
 
 </script>
 
-<svelte:window onkeydown={onKey} />
+<svelte:window
+  onkeydown={onKey}
+  onpaste={onPaste}
+  ondragover={(e) => {
+    if (e.dataTransfer?.types.includes('Files')) {
+      e.preventDefault();
+      dropping = true;
+    }
+  }}
+  ondragleave={(e) => !e.relatedTarget && (dropping = false)}
+  ondrop={(e) => {
+    dropping = false;
+    if (!e.dataTransfer?.files.length) return;
+    e.preventDefault();
+    void importImages([...e.dataTransfer.files]);
+  }}
+/>
 
 <div class="app">
   <aside class="rail">
@@ -332,6 +397,22 @@
         {/each}
       {/if}
       <div class="spacer"></div>
+      <button class:on={settingsOpen} onclick={() => (settingsOpen = !settingsOpen)} aria-expanded={settingsOpen}>
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" /></svg>
+        Settings
+      </button>
+      {#if settingsOpen}
+        <div class="settings">
+          <label class="toggle">
+            <input type="checkbox" checked={copyAtScreenSize} onchange={toggleScreenSize} />
+            <span>
+              <strong>Copy at screen size</strong>
+              <small class="muted">Retina captures paste at the size you saw them, not twice as big. Save and the Library keep full resolution.</small>
+            </span>
+          </label>
+          <button class="link" onclick={() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })}>Change keyboard shortcuts ↗</button>
+        </div>
+      {/if}
       <button class:on={view.kind === 'trash'} onclick={() => setView({ kind: 'trash' })}>
         <svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" /></svg>
         Trash <span class="count">{trash.length}</span>
@@ -369,7 +450,7 @@
           <p><strong>Trash is empty.</strong></p>
         {:else}
           <p><strong>No captures yet.</strong></p>
-          <p class="muted">Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> on any page.</p>
+          <p class="muted">Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> on any page, or paste an image here (<kbd>⌘V</kbd>).</p>
         {/if}
       </div>
     {:else}
@@ -391,7 +472,7 @@
             <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed'].includes(c.kind)}>
               <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
               <span class="kind">{KIND[c.kind] ?? c.kind}</span>
-              {#if c.edit?.layers.length || c.edit?.crop}<span class="edited" title="Edited">Edited</span>{/if}
+              {#if c.edit?.layers.length || c.edit?.crop || c.edit?.frame}<span class="edited" title="Edited">Edited</span>{/if}
               <div class="hover">
                 {#if view.kind === 'trash'}
                   <button onclick={(e) => (e.stopPropagation(), restore(c))}>Restore</button>
@@ -410,7 +491,7 @@
               <strong title={displayTitle(c)}>{displayTitle(c)}</strong>
               <span class="muted">
                 <img class="fav" src={favicon(c.url)} alt="" width="14" height="14" />
-                <span class="name">{c.domain || 'page'}</span>
+                <span class="name">{c.domain || (c.kind === 'pasted' ? 'Pasted' : 'page')}</span>
                 <span class="age">{view.kind === 'trash' ? `${daysLeft(c)} days left` : age(c.createdAt)}</span>
               </span>
             </div>
@@ -464,6 +545,7 @@
 {/if}
 
 {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+{#if dropping}<div class="drop" aria-hidden="true"><span>Drop images to add them</span></div>{/if}
 
 <style>
   .app {
@@ -584,6 +666,43 @@
   .spacer {
     flex: 1;
     min-height: 16px;
+  }
+  .settings {
+    margin: 4px 0 8px;
+    padding: 12px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .toggle {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    cursor: pointer;
+  }
+  .toggle input {
+    margin-top: 3px;
+    accent-color: var(--signal);
+  }
+  .toggle span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .toggle strong {
+    font-weight: 500;
+  }
+  .toggle small {
+    font-size: 12px;
+    line-height: 1.45;
+  }
+  button.link {
+    height: auto;
+    padding: 0;
+    font-size: 12px;
+    color: var(--signal);
   }
   .fav {
     flex: none;
@@ -876,6 +995,25 @@
       opacity: 0;
       transform: translate(-50%, 8px);
     }
+  }
+  .drop {
+    position: fixed;
+    inset: 12px;
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--signal);
+    border-radius: 14px;
+    background: color-mix(in srgb, var(--signal) 8%, transparent);
+    pointer-events: none;
+    z-index: 30;
+    font-weight: 500;
+    font-size: 15px;
+  }
+  .drop span {
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
   }
   @media (max-width: 720px) {
     .app {

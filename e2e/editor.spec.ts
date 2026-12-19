@@ -168,3 +168,25 @@ test('redact as **** paints the region in its own background with asterisks', as
   // padding of the box is background-coloured.
   expect(await px(page, 0.143, 0.065)).toEqual([255, 255, 255, 255]);
 });
+
+test('the editor reopens with your last tool and colour', async ({ page, prism, context }) => {
+  const { editor } = await setup(page, prism, context);
+  await editor.keyboard.press('a');
+  await editor.getByRole('radio', { name: 'Color #6B8AFF' }).click();
+  await editor.waitForTimeout(200);
+  await editor.reload();
+  await editor.locator('svg[role="img"]').waitFor();
+  await expect(editor.getByRole('button', { name: 'Arrow' })).toHaveClass(/on/);
+  await expect(editor.getByRole('radio', { name: 'Color #6B8AFF' })).toHaveAttribute('aria-checked', 'true');
+});
+
+test('a frame adds padding and a background around the export', async ({ page, prism, context }) => {
+  const { editor } = await setup(page, prism, context);
+  const plain = await exported(editor, page);
+  await editor.bringToFront();
+  await editor.getByRole('radio', { name: 'spectrum frame' }).click();
+  const framed = await exported(editor, page);
+  const pad = Math.round(Math.max(plain.width, plain.height) * 0.055);
+  expect(framed).toEqual({ width: plain.width + pad * 2, height: plain.height + pad * 2 });
+  expect(near(await px(page, 0.002, 0.003), [0x5e, 0xe0, 0xff], 24)).toBe(true); // gradient starts cyan
+});
