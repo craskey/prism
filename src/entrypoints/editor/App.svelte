@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
-  import { allText, flatten, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
+  import { pixelatePatch } from '@/lib/pixelate';
+  import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
+  import { AUTO_BLUR, type Sensitive } from '@/lib/redact';
+  import { isCovered } from '@/lib/redact-apply';
   import {
     COLORS,
     bounds,
@@ -10,7 +13,6 @@
     layersSvg,
     moved,
     normBox,
-    pixelate,
     uid,
     type Box,
     type Doc,
@@ -147,7 +149,35 @@
   // ── Live Text: drag over words in the image to select them ─────────────────
 
   let ocrLines = $state<OcrLines | null>(null);
-  const words = $derived(ocrLines ? flatten(ocrLines) : []);
+  // Words under a blur are left out, so Live Text can't copy what a blur hides.
+  const words = $derived(ocrLines ? flatten(hideBlurred(ocrLines, doc.layers)) : []);
+
+  // ── Privacy: what Prism found at capture time ──────────────────────────────
+
+  const sensitive = $derived<Sensitive[]>(capture?.sensitive ?? []);
+  const pending = $derived(sensitive.filter((x) => !isCovered(x.box, doc.layers)));
+  const pendingSecrets = $derived(pending.filter((x) => AUTO_BLUR.includes(x.kind)));
+  const pendingPersonal = $derived(pending.filter((x) => !AUTO_BLUR.includes(x.kind)));
+  const blurredCount = $derived(sensitive.length - pending.length);
+  let gate = $state<null | 'copy' | 'save'>(null);
+
+  const NOUN: Record<string, [string, string]> = { email: ['email', 'emails'], phone: ['phone number', 'phone numbers'], secret: ['secret', 'secrets'], card: ['card number', 'card numbers'] };
+  function describe(items: Sensitive[]) {
+    const counts = new Map<string, number>();
+    for (const x of items) counts.set(x.kind, (counts.get(x.kind) ?? 0) + 1);
+    return [...counts].map(([k, n]) => `${n} ${NOUN[k]![n === 1 ? 0 : 1]}`).join(' · ');
+  }
+
+  async function blurItems(items: Sensitive[]) {
+    if (!img || !items.length) return;
+    const layers: Layer[] = await Promise.all(
+      items.map(async (x) => {
+        const box = clampBox(x.box);
+        return { id: uid(), type: 'blur' as const, box, patch: await pixelatePatch(img!, box), color: '', stroke: 0 };
+      }),
+    );
+    commit({ ...doc, layers: [...doc.layers, ...layers] });
+  }
   let textSel = $state<{ a: number; b: number } | null>(null);
   let overText = $state(false);
   const textBoxes = $derived(textSel ? selectionBoxes(words, textSel.a, textSel.b) : []);
@@ -252,15 +282,16 @@
     if (tool === 'crop') cropDraft = clampBox(normBox(s, p));
   }
 
-  function onUp() {
+  async function onUp() {
     const g = gesture;
     gesture = null;
     if (!g || g.kind === 'text') return;
     if (g.kind === 'move' || g.kind === 'handle') {
       const now = doc.layers.find((l) => l.id === g.original.id)!;
       if (g.kind === 'move' && !g.moved) return;
-      // Re-pixelate a resized blur from the original image.
-      const final = now.type === 'blur' && g.kind === 'handle' ? { ...now, box: clampBox(now.box), patch: pixelate(img!, clampBox(now.box)) } : now;
+      // A blur is re-made from the original pixels wherever it ends up; carrying the old patch along
+      // would show the real content where the blur used to be.
+      const final = now.type === 'blur' ? { ...now, box: clampBox(now.box), patch: await pixelatePatch(img!, clampBox(now.box)) } : now;
       doc.layers = doc.layers.map((l) => (l.id === final.id ? (g.original as Layer) : l));
       replaceLayer(final);
       return;
@@ -275,7 +306,7 @@
     if (d.type === 'pen' && d.points.length < 2) return;
     if (tool === 'blur' && d.type === 'box') {
       const box = clampBox(d.box);
-      commit({ ...doc, layers: [...doc.layers, { id: d.id, type: 'blur', box, patch: pixelate(img!, box), color: '', stroke: 0 }] });
+      commit({ ...doc, layers: [...doc.layers, { id: d.id, type: 'blur', box, patch: await pixelatePatch(img!, box), color: '', stroke: 0 }] });
       return;
     }
     commit({ ...doc, layers: [...doc.layers, d] });
@@ -359,8 +390,11 @@
     setTimeout(() => toast === msg && (toast = ''), 1600);
   }
 
-  async function copy() {
+  // The one interruption Prism allows (SPEC §4.3): a visible secret on its way out.
+  async function copy(force = false) {
     if (!img) return;
+    if (pendingSecrets.length && !force) return void (gate = 'copy');
+    gate = null;
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': exportPng(img, $state.snapshot(doc) as Doc) })]);
       flash('Copied. Paste anywhere.');
@@ -369,8 +403,10 @@
     }
   }
 
-  async function save() {
+  async function save(force = false) {
     if (!img || !capture) return;
+    if (pendingSecrets.length && !force) return void (gate = 'save');
+    gate = null;
     const blob = await exportPng(img, $state.snapshot(doc) as Doc);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -423,7 +459,9 @@
       e.preventDefault();
       const d = (e.shiftKey ? 10 : 1) * unit;
       const [dx, dy] = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key] ?? [0, 0];
-      return replaceLayer(moved(selected, dx!, dy!));
+      const m = moved(selected, dx!, dy!);
+      if (m.type === 'blur') return void pixelatePatch(img!, clampBox(m.box)).then((patch) => replaceLayer({ ...m, box: clampBox(m.box), patch }));
+      return replaceLayer(m);
     }
     const t = TOOLS.find((x) => x.key.toLowerCase() === k);
     if (t) {
@@ -480,8 +518,8 @@
         <svg viewBox="0 0 16 16"><path d="M11 4l3 3-3 3M14 7H6a4 4 0 0 0 0 8h3" /></svg>
       </button>
       <span class="sep"></span>
-      <button class="quiet" onclick={save} title="Save PNG (⌘S)">Save</button>
-      <button class="primary" onclick={copy} title="Copy image (⌘C)">Copy <kbd>⌘C</kbd></button>
+      <button class="quiet" onclick={() => save()} title="Save PNG (⌘S)">Save</button>
+      <button class="primary" onclick={() => copy()} title="Copy image (⌘C)">Copy <kbd>⌘C</kbd></button>
     </div>
   </header>
 
@@ -517,6 +555,11 @@
         >
           <image href={imgUrl} x="0" y="0" width={capture.width} height={capture.height} />
           <g>{@html rendered}</g>
+          {#if !editing && tool !== 'crop'}
+            {#each pending as x, i (i)}
+              <rect class="ghost" class:secret={AUTO_BLUR.includes(x.kind)} x={x.box.x} y={x.box.y} width={x.box.width} height={x.box.height} rx={2 * px} stroke-width={1.5 * px} stroke-dasharray="{4 * px} {3 * px}"><title>{NOUN[x.kind]![0]}</title></rect>
+            {/each}
+          {/if}
           {#each textBoxes as b, i (i)}
             <rect class="text-sel" x={b.x - 2 * px} y={b.y - 2 * px} width={b.width + 4 * px} height={b.height + 4 * px} rx={2 * px} />
           {/each}
@@ -560,6 +603,20 @@
         </div>
       {/if}
       {#if zoom !== 1}<div class="zoom mono">{Math.round(zoom * 100)}%</div>{/if}
+      {#if gate}
+        <div class="gate" role="alertdialog" aria-label="Secret visible">
+          <span><strong>This capture shows {describe(pendingSecrets)}.</strong> Blur before it leaves?</span>
+          <button class="quiet" onclick={() => (gate === 'copy' ? copy(true) : save(true))}>{gate === 'copy' ? 'Copy anyway' : 'Save anyway'}</button>
+          <button
+            class="primary"
+            onclick={async () => {
+              const then = gate;
+              await blurItems(pendingSecrets);
+              await (then === 'copy' ? copy(true) : save(true));
+            }}>Blur it</button
+          >
+        </div>
+      {/if}
     {/if}
     {#if toast}<div class="toast" role="status">{toast}</div>{/if}
   </main>
@@ -582,6 +639,24 @@
       {/if}
       {#if doc.crop}
         <button class="quiet wide" onclick={resetCrop}>Reset crop</button>
+      {/if}
+    </section>
+
+    <section>
+      <h2>Privacy</h2>
+      {#if !sensitive.length}
+        <p class="muted small">Nothing sensitive found when this was captured.</p>
+      {:else}
+        {#if blurredCount}<p class="small ok">✓ {blurredCount} blurred</p>{/if}
+        {#if pendingSecrets.length}
+          <p class="small warn">{describe(pendingSecrets)} visible</p>
+          <button class="quiet wide" onclick={() => blurItems(pendingSecrets)}>Blur {pendingSecrets.length === 1 ? 'it' : `all ${pendingSecrets.length}`}</button>
+        {/if}
+        {#if pendingPersonal.length}
+          <p class="small">{describe(pendingPersonal)} found</p>
+          <button class="quiet wide" onclick={() => blurItems(pendingPersonal)}>Blur {pendingPersonal.length === 1 ? 'it' : `all ${pendingPersonal.length}`}</button>
+        {/if}
+        {#if pending.length}<p class="muted small hint">Dashed outlines show what Prism found.</p>{/if}
       {/if}
     </section>
 
@@ -804,6 +879,38 @@
   }
   svg.tool-select.over-text {
     cursor: text;
+  }
+  .canvas :global(.ghost) {
+    fill: color-mix(in srgb, var(--signal) 8%, transparent);
+    stroke: var(--signal);
+  }
+  .canvas :global(.ghost.secret) {
+    fill: color-mix(in srgb, var(--fail) 10%, transparent);
+    stroke: var(--fail);
+  }
+  .gate {
+    position: absolute;
+    left: 50%;
+    bottom: 16px;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 14px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--fail);
+    box-shadow: var(--shadow);
+    white-space: nowrap;
+  }
+  .ok {
+    color: var(--pass);
+  }
+  .warn {
+    color: var(--fail);
+  }
+  .hint {
+    margin-top: 8px;
   }
   .canvas :global(.text-sel) {
     fill: color-mix(in srgb, var(--signal) 32%, transparent);

@@ -7,6 +7,7 @@ import type { PageMetrics, Rect, Saved, ScrollTarget, ToBackground, ToOverlay } 
 import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
+import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
 
 declare global {
   interface Window {
@@ -110,6 +111,9 @@ function mount() {
   const flash = $<HTMLDivElement>('.flash');
 
   let snapshot: ImageBitmap | undefined;
+  // Sensitive spans on the page as it was snapshotted (viewport CSS px), scanned right after opening.
+  let found: Promise<{ kind: SensitiveKind; rect: Rect }[]> = Promise.resolve([]);
+  const viewport = (): Rect => ({ x: 0, y: 0, width: innerWidth, height: innerHeight });
   let scale = 1; // snapshot pixels per CSS pixel, read from the bitmap (never from devicePixelRatio)
   let open = false;
   let opened = false;
@@ -125,6 +129,7 @@ function mount() {
   // ── open / close ────────────────────────────────────────────────────────────
 
   async function openOn(dataUrl: string, t0: number) {
+    unmaskPasswords(); // the snapshot is taken; shown passwords can show again
     snapshot?.close();
     snapshot = await createImageBitmap(base64ToBlob(dataUrl));
     scale = snapshot.width / innerWidth;
@@ -144,6 +149,9 @@ function mount() {
     const warm = opened;
     opened = true;
     requestAnimationFrame(() => requestAnimationFrame(() => send({ to: 'bg', type: 'overlay-painted', t0, warm })));
+    // After the overlay is on screen, so scanning never delays it. The page under the frozen frame
+    // hasn't moved, so these boxes match the snapshot.
+    found = new Promise((r) => setTimeout(() => r(scanDocument(host, viewport())), 0));
   }
 
   function close() {
@@ -191,24 +199,35 @@ function mount() {
       .catch((e: unknown) => ({ ok: false as const, error: String(e) }));
   }
 
-  async function finish(kind: CaptureKind, blob: Promise<Blob>, copied: Promise<{ ok: boolean; error: string }>, t0: number, detail = '') {
-    const b = await blob;
-    const c = await copied;
-    const ms = Math.round(performance.now() - t0);
-    shutter();
-    const dataUrl = await blobToDataUrl(b);
-    const saved = await send<Saved>({ to: 'bg', type: 'save', dataUrl, meta: meta(kind, scale) });
-    thumb(dataUrl, saved.id, c.ok);
-    void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+  // One path for every capture. With secrets on screen, Prism saves first so the clipboard gets the
+  // blurred version; otherwise the original is copied at once and saved alongside.
+  function deliver(kind: CaptureKind, original: Promise<Blob>, sensitive: Promise<Sensitive[]>, t0: number, detail = '') {
+    const save = Promise.all([original, sensitive]).then(async ([b, sens]) =>
+      send<Saved>({ to: 'bg', type: 'save', dataUrl: await blobToDataUrl(b), meta: meta(kind, scale), sensitive: sens }),
+    );
+    const toCopy = Promise.all([original, sensitive]).then(([b, sens]) =>
+      sens.some((x) => AUTO_BLUR.includes(x.kind)) ? save.then((sv) => base64ToBlob(sv.dataUrl)) : b,
+    );
+    const copied = clipboardFor(toCopy);
+    void (async () => {
+      const c = await copied;
+      const ms = Math.round(performance.now() - t0);
+      const saved = await save;
+      shutter();
+      thumb(saved.dataUrl, saved.id, c.ok, saved.blurred);
+      const extra = saved.blurred ? ` · ${saved.blurred} blurred` : '';
+      void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+    })();
   }
+
+  const inRegion = (r: Rect) => found.then((f) => toImage(f, r, scale));
 
   function captureRect(kind: CaptureKind, r: Rect) {
     const t0 = performance.now();
     const blob = crop(r);
-    const copied = clipboardFor(blob);
     close();
     if (kind === 'area') void browser.storage.local.set({ [LAST_AREA_KEY]: { ...r, viewportWidth: innerWidth } });
-    void finish(kind, blob, copied, t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`);
+    deliver(kind, blob, inRegion(r), t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`);
   }
 
   function captureVisible() {
@@ -233,8 +252,9 @@ function mount() {
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;
         shutter();
-        thumb(saved.dataUrl, saved.id, c.ok);
-        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `${kind}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+        thumb(saved.dataUrl, saved.id, c.ok, saved.blurred);
+        const extra = saved.blurred ? ` · ${saved.blurred} blurred` : '';
+        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `${kind}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
       } catch (e) {
         rejectBlob(e);
         void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: false, detail: `full-page failed: ${String(e)}`, url: location.href } });
@@ -259,22 +279,28 @@ function mount() {
       await sleep(1000);
     }
     count.hidden = true;
+    maskPasswords();
     await twoFrames();
     const t0 = performance.now();
     const dataUrl = await send<string>({ to: 'bg', type: 'capture-visible' });
-    const blob = Promise.resolve(base64ToBlob(dataUrl));
-    void finish('delayed', blob, clipboardFor(blob), t0, `${seconds}s`);
+    unmaskPasswords();
+    const bmp = await createImageBitmap(base64ToBlob(dataUrl));
+    scale = bmp.width / innerWidth;
+    bmp.close();
+    found = Promise.resolve(scanDocument(host, viewport()));
+    deliver('delayed', Promise.resolve(base64ToBlob(dataUrl)), inRegion(viewport()), t0, `${seconds}s`);
   }
 
   async function repeatOn(dataUrl: string) {
+    unmaskPasswords();
     snapshot?.close();
     snapshot = await createImageBitmap(base64ToBlob(dataUrl));
     scale = snapshot.width / innerWidth;
+    found = Promise.resolve(scanDocument(host, viewport()));
     const stored = (await browser.storage.local.get(LAST_AREA_KEY))[LAST_AREA_KEY] as (Rect & { viewportWidth: number }) | undefined;
-    const r = stored && stored.viewportWidth === innerWidth ? stored : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const r = stored && stored.viewportWidth === innerWidth ? stored : viewport();
     const t0 = performance.now();
-    const blob = crop(r);
-    void finish('repeat', blob, clipboardFor(blob), t0, stored ? 'last area' : 'no last area, visible');
+    deliver('repeat', crop(r), inRegion(r), t0, stored ? 'last area' : 'no last area, visible');
   }
 
   function shutter() {
@@ -522,12 +548,12 @@ function mount() {
 
   // ── thumbnails ──────────────────────────────────────────────────────────────
 
-  function thumb(dataUrl: string, id: string, copied: boolean) {
+  function thumb(dataUrl: string, id: string, copied: boolean, blurred = 0) {
     while (thumbs.children.length >= MAX_THUMBS) thumbs.firstElementChild!.remove();
     const el = document.createElement('div');
     el.className = 'thumb';
     el.innerHTML = `<canvas></canvas>
-<p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b></p>
+<p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>${blurred ? ` ${blurred} secret${blurred === 1 ? '' : 's'} blurred.` : ''}</p>
 <div class="actions">
   <button data-t="copy">Copy</button><button data-t="edit">Edit</button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>
@@ -614,19 +640,24 @@ function mount() {
     restoreY = getY();
     restoreBehavior = el.style.scrollBehavior;
     el.style.scrollBehavior = 'auto';
+    maskPasswords();
     const lazy = [...document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')];
     lazy.forEach((img) => (img.loading = 'eager'));
     await Promise.race([Promise.allSettled(lazy.map((img) => img.decode())), sleep(1500)]);
     if (active.target === 'box') {
       // The box's client area (inside borders, without its scrollbar).
       const r = el.getBoundingClientRect();
+      const clip = { x: r.left + el.clientLeft, y: r.top + el.clientTop, width: el.clientWidth, height: el.clientHeight };
+      // Sensitive spans in the box's content coordinates (scroll position 0 = top of the stitched image).
+      const boxFound = scanDocument(host, undefined, el).map((f) => ({ ...f, rect: { ...f.rect, x: f.rect.x - clip.x, y: f.rect.y - clip.y + el.scrollTop } }));
       return {
         scrollHeight: el.scrollHeight,
         viewportHeight: el.clientHeight,
         viewportWidth: innerWidth,
-        clip: { x: r.left + el.clientLeft, y: r.top + el.clientTop, width: el.clientWidth, height: el.clientHeight },
+        clip,
         dpr: devicePixelRatio,
         scrollY: el.scrollTop,
+        found: boxFound,
       };
     }
     return {
@@ -636,6 +667,8 @@ function mount() {
       clip: { x: 0, y: 0, width: innerWidth, height: innerHeight },
       dpr: devicePixelRatio,
       scrollY,
+      // In page coordinates (top of the page = top of the stitched image).
+      found: scanDocument(host).map((f) => ({ ...f, rect: { ...f.rect, y: f.rect.y + scrollY } })),
     };
   }
 
@@ -660,6 +693,7 @@ function mount() {
   }
 
   function fpRestore() {
+    unmaskPasswords();
     hiddenFixed.forEach(({ el, value, priority }) => el.style.setProperty('visibility', value, priority));
     hiddenFixed = [];
     setY(restoreY);
@@ -679,8 +713,9 @@ function mount() {
         repeatOn(msg.snapshot).then(() => sendResponse(true));
         return true;
       case 'prepare-capture':
-        // Prism must never appear in its own captures.
+        // Prism must never appear in its own captures, and shown passwords never in anyone's.
         close();
+        maskPasswords();
         thumbs.replaceChildren();
         twoFrames().then(() => sendResponse(true));
         return true;

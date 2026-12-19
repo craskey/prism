@@ -1,7 +1,10 @@
 import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
-import { latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { applyAutoBlur } from '@/lib/redact-apply';
+import { toImage, type Sensitive } from '@/lib/redact';
+import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
 
 // captureVisibleTab is limited to 2 calls/second (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND).
 const CAPTURE_INTERVAL_MS = 510;
@@ -42,11 +45,13 @@ const log = (entry: Omit<SpikeEntry, 'id' | 'at'>) => addLog(entry);
 
 const openLibrary = () => browser.tabs.create({ url: browser.runtime.getURL('/library.html') });
 
-// Every capture is saved, then read by OCR in the background so it becomes searchable.
-async function store(blob: Blob, meta: CaptureMeta) {
-  const capture = await saveCapture(blob, meta);
+// Every capture is saved (secrets blurred as removable layers, original untouched), then read by
+// OCR in the background so it becomes searchable. Returns what to copy.
+async function store(blob: Blob, meta: CaptureMeta, sensitive: Sensitive[] = []) {
+  const { rendered, edit, blurred } = await applyAutoBlur(blob, sensitive);
+  const capture = await saveCapture(blob, meta, { edit, sensitive, rendered });
   void indexCaptures([capture.id]);
-  return capture;
+  return { capture, rendered, blurred };
 }
 
 async function indexCaptures(ids?: string[]) {
@@ -78,9 +83,10 @@ async function captureVisible(windowId: number): Promise<string> {
 // Frozen frame (SPEC §5.1): snapshot first, then the overlay is drawn on top of that still image.
 async function openOverlay(tab: Browser.tabs.Tab, t0: number) {
   try {
+    // Inject first: prepare-capture hides Prism's thumbnails and masks shown passwords before the snapshot.
+    await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await prepareTab(tab.id!);
     const snapshot = await captureVisible(tab.windowId!);
-    await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await sendToTab(tab.id!, { type: 'open', snapshot, t0 });
   } catch (e) {
     await log({ spike: 'latency', ok: false, detail: `Could not open on this page: ${String(e)}`, url: tab.url });
@@ -89,9 +95,9 @@ async function openOverlay(tab: Browser.tabs.Tab, t0: number) {
 
 async function repeatLastArea(tab: Browser.tabs.Tab) {
   try {
+    await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await prepareTab(tab.id!);
     const snapshot = await captureVisible(tab.windowId!);
-    await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await sendToTab(tab.id!, { type: 'repeat', snapshot });
   } catch (e) {
     await log({ spike: 'area', ok: false, detail: `Repeat failed: ${String(e)}`, url: tab.url });
@@ -107,8 +113,8 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return;
     }
     case 'save': {
-      const capture = await store(await dataUrlToBlob(msg.dataUrl), msg.meta);
-      return { id: capture.id, dataUrl: msg.dataUrl, ms: 0 } satisfies Saved;
+      const { capture, rendered, blurred } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive);
+      return { id: capture.id, dataUrl: blurred ? await blobToDataUrl(rendered) : msg.dataUrl, ms: 0, blurred } satisfies Saved;
     }
     case 'capture-visible':
       return captureVisible(tab.windowId!);
@@ -126,9 +132,13 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return indexCaptures();
     case 'open-library':
       return openLibrary();
-    case 'ocr-now':
+    case 'ocr-now': {
       await ensureOffscreen();
-      return browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr-now', id: msg.id } satisfies ToOffscreen);
+      const r = (await browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr-now', id: msg.id } satisfies ToOffscreen)) as { lines: OcrLines };
+      // Never hand out text that sits under a blur.
+      const lines = hideBlurred(r?.lines ?? [], (await getCapture(msg.id))?.edit?.layers);
+      return { text: allText(lines), lines };
+    }
   }
 }
 
@@ -153,19 +163,20 @@ function scrollPositions(m: PageMetrics): number[] {
 // The same engine captures a whole page or one scrolling box (SPEC §6 "Scrollable element").
 async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta, target: ScrollTarget): Promise<Saved> {
   const t0 = performance.now();
-  let result: { blob: Blob; scale: number };
+  let result: { blob: Blob; scale: number; m: PageMetrics };
   try {
     result = await fullPageB(tab, target);
   } catch (e) {
     await log({ spike: 'full-page-B', ok: false, detail: `Falling back to A: ${String(e)}`, url: tab.url });
     result = await fullPageA(tab, target);
   }
-  const { blob, scale } = result;
-  const capture = await store(blob, { ...meta, scale });
-  return { id: capture.id, dataUrl: await blobToDataUrl(blob), ms: Math.round(performance.now() - t0) };
+  const { blob, scale, m } = result;
+  const sensitive = toImage(m.found, { x: 0, y: 0, width: m.clip.width, height: m.scrollHeight }, scale);
+  const { capture, rendered, blurred } = await store(blob, { ...meta, scale }, sensitive);
+  return { id: capture.id, dataUrl: await blobToDataUrl(rendered), ms: Math.round(performance.now() - t0), blurred };
 }
 
-async function fullPageA(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number }> {
+async function fullPageA(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number; m: PageMetrics }> {
   const t0 = performance.now();
   const m = await sendToTab<PageMetrics>(tab.id!, { type: 'fp-prepare', target });
   const ys = scrollPositions(m);
@@ -189,10 +200,10 @@ async function fullPageA(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{
     detail: `${target} · ${ys.length} screens · ${Math.round(ms / ys.length)} ms/screen · ${Math.round(m.clip.width)}×${m.scrollHeight} @${stitcher.scale}x${stitcher.clipped ? ' · CLIPPED at canvas limit' : ''}`,
     url: tab.url,
   });
-  return { blob, scale: stitcher.scale };
+  return { blob, scale: stitcher.scale, m };
 }
 
-async function fullPageB(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number }> {
+async function fullPageB(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number; m: PageMetrics }> {
   const t0 = performance.now();
   const streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id! });
   await ensureOffscreen();
@@ -230,7 +241,7 @@ async function fullPageB(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{
   }
   const ms = Math.round(performance.now() - t0);
   await log({ spike: 'full-page-B', ok: true, ms, detail: `${detail} · ${Math.round(ms / ys.length)} ms/screen`, url: tab.url });
-  return { blob: (await getBlob('latest'))!, scale };
+  return { blob: (await getBlob('latest'))!, scale, m };
 }
 
 async function ensureOffscreen() {

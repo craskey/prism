@@ -11,7 +11,7 @@
     type Capture,
   } from '@/lib/captures';
   import { exportPng, type Doc } from '@/editor/doc';
-  import { allText, flatten, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
+  import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
   type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
 
@@ -183,7 +183,8 @@
   }
 
   async function copyText(c: Capture) {
-    const text = allText(await ocrNow(c));
+    // Never copy words that sit under a blur.
+    const text = allText(hideBlurred(await ocrNow(c), c.edit?.layers));
     if (!text) return flash('No text found in this capture.');
     await navigator.clipboard.writeText(text);
     flash('Text copied.');
@@ -194,7 +195,7 @@
   let pvOver = $state(false);
   let pvSvg = $state<SVGSVGElement>();
   let pvDragging = false;
-  const pvWords = $derived(pvLines ? flatten(pvLines) : []);
+  const pvWords = $derived(pvLines ? flatten(hideBlurred(pvLines, captures.find((x) => x.id === previewId)?.edit?.layers)) : []);
   const pvBoxes = $derived(pvSel ? selectionBoxes(pvWords, pvSel.a, pvSel.b) : []);
   const pvView = $derived.by(() => {
     const c = captures.find((x) => x.id === previewId);

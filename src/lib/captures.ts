@@ -1,6 +1,7 @@
 // Every capture Prism takes, stored locally (SPEC §11, §15.3 subset for v0.1).
 
 import type { OcrLines } from './livetext';
+import type { Sensitive } from './redact';
 // Blobs live in IndexedDB for now; the Library step decides on OPFS.
 
 export type Env = {
@@ -37,6 +38,8 @@ export type Capture = CaptureMeta & {
   ocrText?: string;
   // Word boxes for Live Text selection, in image pixels.
   ocrLines?: OcrLines;
+  // What Prism found at capture time (image pixels); secrets are blurred via `edit`, the rest suggested.
+  sensitive?: Sensitive[];
   edit?: Edit;
   deletedAt?: number;
 };
@@ -80,7 +83,8 @@ export async function makeThumb(source: Blob): Promise<Blob> {
   return c.convertToBlob({ type: 'image/webp', quality: 0.85 });
 }
 
-export async function saveCapture(blob: Blob, meta: CaptureMeta): Promise<Capture> {
+// `rendered` (edits applied) feeds the thumbnail when there are edits, e.g. auto-blurred secrets.
+export async function saveCapture(blob: Blob, meta: CaptureMeta, extra: { edit?: Edit; sensitive?: Sensitive[]; rendered?: Blob } = {}): Promise<Capture> {
   const bmp = await createImageBitmap(blob);
   const capture: Capture = {
     ...meta,
@@ -90,7 +94,9 @@ export async function saveCapture(blob: Blob, meta: CaptureMeta): Promise<Captur
     width: bmp.width,
     height: bmp.height,
     blob,
-    thumb: await makeThumb(blob),
+    thumb: await makeThumb(extra.rendered ?? blob),
+    ...(extra.edit && { edit: extra.edit }),
+    ...(extra.sensitive?.length && { sensitive: extra.sensitive }),
   };
   bmp.close();
   await run('readwrite', (s) => s.put(capture));

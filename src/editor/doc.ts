@@ -155,26 +155,6 @@ export function moved(l: Layer, dx: number, dy: number): Layer {
   }
 }
 
-// Pixelate a region of the original. Blocks scale with the region so text is unreadable at any size.
-export function pixelate(img: ImageBitmap, box: Box): string {
-  const w = Math.max(1, Math.round(box.width));
-  const h = Math.max(1, Math.round(box.height));
-  const block = Math.max(6, Math.round(Math.min(w, h) / 6));
-  const sw = Math.max(1, Math.ceil(w / block));
-  const sh = Math.max(1, Math.ceil(h / block));
-  const small = document.createElement('canvas');
-  small.width = sw;
-  small.height = sh;
-  small.getContext('2d')!.drawImage(img, box.x, box.y, w, h, 0, 0, sw, sh);
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const ctx = out.getContext('2d')!;
-  ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(small, 0, 0, w, h);
-  return out.toDataURL('image/png');
-}
-
 // Flatten original + layers (+ crop) into a PNG.
 export async function exportPng(img: ImageBitmap, doc: Doc): Promise<Blob> {
   const crop = doc.crop ?? { x: 0, y: 0, width: img.width, height: img.height };

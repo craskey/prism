@@ -77,4 +77,16 @@ export function selectionBoxes(flat: Flat, a: number, b: number) {
   return boxes;
 }
 
+// Words under a blur stay hidden from Live Text too, or "Copy text" would leak what the blur hides.
+export function hideBlurred(lines: OcrLines, layers: readonly unknown[] = []): OcrLines {
+  const blurs = (layers as { type: string; box?: { x: number; y: number; width: number; height: number } }[]).filter((l) => l.type === 'blur' && l.box).map((l) => l.box!);
+  if (!blurs.length) return lines;
+  const covered = (w: OcrWord) => {
+    const cx = (w.x0 + w.x1) / 2;
+    const cy = (w.y0 + w.y1) / 2;
+    return blurs.some((b) => cx >= b.x && cx <= b.x + b.width && cy >= b.y && cy <= b.y + b.height);
+  };
+  return lines.map((ws) => ws.filter((w) => !covered(w))).filter((ws) => ws.length);
+}
+
 export const allText = (lines: OcrLines) => lines.map((ws) => ws.map((w) => w.t).join(' ')).join('\n');

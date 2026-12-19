@@ -1,6 +1,7 @@
 // Every message between Prism's parts. `to` routes broadcasts that several listeners receive.
 
 import type { CaptureMeta } from './captures';
+import type { Sensitive, SensitiveKind } from './redact';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -14,12 +15,13 @@ export type PageMetrics = {
   clip: Rect; // the region's visible box inside the tab viewport
   dpr: number;
   scrollY: number; // the region's scroll position before capture
+  found: { kind: SensitiveKind; rect: Rect }[]; // sensitive spans, in region CSS px (scroll 0 = top)
 };
 
 // content script → background
 export type ToBackground =
   | { to: 'bg'; type: 'overlay-painted'; t0: number; warm: boolean }
-  | { to: 'bg'; type: 'save'; dataUrl: string; meta: CaptureMeta }
+  | { to: 'bg'; type: 'save'; dataUrl: string; meta: CaptureMeta; sensitive: Sensitive[] }
   | { to: 'bg'; type: 'capture-visible' }
   | { to: 'bg'; type: 'full-page'; meta: CaptureMeta; target: ScrollTarget }
   | { to: 'bg'; type: 'probe-frames' }
@@ -30,8 +32,8 @@ export type ToBackground =
   | { to: 'bg'; type: 'open-library' }
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
 
-// Reply to 'save' and 'full-page'.
-export type Saved = { id: string; dataUrl: string; ms: number };
+// Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already blurred.
+export type Saved = { id: string; dataUrl: string; ms: number; blurred: number };
 
 // background → overlay (top frame)
 export type ToOverlay =
