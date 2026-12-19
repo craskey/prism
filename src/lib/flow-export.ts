@@ -3,6 +3,7 @@
 import type { Capture } from './captures';
 import { exportPng, type Doc } from '@/editor/doc';
 import { caption, type Flow, type FlowStep } from './flows';
+import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 
 const mark = (s: FlowStep) => (s.outcome === 'pass' ? '✓' : s.outcome === 'fail' ? '✗' : '');
 const plain = (md: string) => md.replace(/\*\*/g, '');
@@ -118,4 +119,74 @@ export async function stitchFlow(flow: Flow, captures: Map<string, Capture>): Pr
   });
   bitmaps.forEach((b) => b.close());
   return canvas.convertToBlob({ type: 'image/png' });
+}
+
+// ── GIF: the flow as a looping slideshow (SPEC §7.5) ─────────────────────────
+// One frame per step, all the same size so nothing jumps, each with a caption band.
+
+
+const GIF_WIDTH = 960;
+const GIF_MAX_IMAGE_HEIGHT = 600;
+const BAND = 64;
+const STEP_MS = 2000;
+const LAST_MS = 3500;
+
+export async function flowGif(flow: Flow, captures: Map<string, Capture>): Promise<Blob> {
+  const steps = flow.steps.map((s, i) => ({ s, i, c: captures.get(s.captureId) })).filter((x) => x.c);
+  const bitmaps = await Promise.all(steps.map((x) => renderStep(x.c!)));
+  // Every frame gets the tallest step's height (capped), so the animation doesn't jump around.
+  const fitH = (b: ImageBitmap) => Math.round(b.height * Math.min(1, GIF_WIDTH / b.width));
+  const imageH = Math.min(GIF_MAX_IMAGE_HEIGHT, Math.max(...bitmaps.map(fitH)));
+  const height = BAND + imageH;
+
+  const canvas = new OffscreenCanvas(GIF_WIDTH, height);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const font = (size: number, weight = 500) => `${weight} ${size}px -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif`;
+  const gif = GIFEncoder();
+
+  steps.forEach(({ s, i }, k) => {
+    ctx.fillStyle = '#F6F7FB';
+    ctx.fillRect(0, 0, GIF_WIDTH, height);
+
+    // Caption band: number badge coloured by outcome, then what happened, cut to one line.
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, GIF_WIDTH, BAND);
+    ctx.fillStyle = '#E4E4EA';
+    ctx.fillRect(0, BAND - 1, GIF_WIDTH, 1);
+    ctx.fillStyle = s.outcome === 'pass' ? '#00A870' : s.outcome === 'fail' ? '#D93636' : '#3F55E0';
+    ctx.beginPath();
+    ctx.arc(36, BAND / 2, 16, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = font(15, 700);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(i + 1), 36, BAND / 2 + 1);
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#14141A';
+    ctx.font = font(18, 600);
+    let text = plain(stepText(s, i));
+    if (s.outcome === 'fail' && s.hint) text += ` — ${s.hint}`;
+    const max = GIF_WIDTH - 72 - 24;
+    if (ctx.measureText(text).width > max) {
+      while (text.length > 1 && ctx.measureText(`${text}…`).width > max) text = text.slice(0, -1);
+      text = `${text.trimEnd()}…`;
+    }
+    ctx.fillText(text, 64, BAND / 2 + 1);
+
+    // The screenshot, fitted and centred under the band.
+    const b = bitmaps[k]!;
+    const scale = Math.min(GIF_WIDTH / b.width, imageH / b.height, 1);
+    const w = Math.round(b.width * scale);
+    const h = Math.round(b.height * scale);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(b, Math.round((GIF_WIDTH - w) / 2), BAND, w, h);
+
+    const { data } = ctx.getImageData(0, 0, GIF_WIDTH, height);
+    const palette = quantize(data, 256);
+    gif.writeFrame(applyPalette(data, palette), GIF_WIDTH, height, { palette, delay: k === steps.length - 1 ? LAST_MS : STEP_MS, repeat: 0 });
+  });
+  bitmaps.forEach((b) => b.close());
+  gif.finish();
+  return new Blob([gif.bytes()], { type: 'image/gif' });
 }

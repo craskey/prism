@@ -3,7 +3,9 @@
   import { fly } from 'svelte/transition';
   import { getCapture, type Capture } from '@/lib/captures';
   import { caption, getFlow, putFlow, type Flow, type Outcome } from '@/lib/flows';
-  import { flowHtml, flowMarkdown, renderStep, stitchFlow } from '@/lib/flow-export';
+  import { flowGif, flowHtml, flowMarkdown, renderStep, stitchFlow } from '@/lib/flow-export';
+  import { fileName } from '@/lib/captures';
+  import { saveImage } from '@/lib/download';
   import { forClipboard } from '@/lib/prefs';
 
   let flow = $state<Flow | null>(null);
@@ -61,6 +63,20 @@
       flash('Copied the whole flow as one image.');
     } catch (e) {
       flash(`Not copied: ${String(e)}`);
+    }
+  }
+
+  // Clipboards can't hold GIFs, so this one is saved; drag it into Slack, Linear or GitHub.
+  let makingGif = $state(false);
+  async function saveGif() {
+    if (makingGif) return;
+    makingGif = true;
+    try {
+      const name = fileName({ title: flow!.name || 'Flow', pageTitle: '', domain: '' }).replace(/\.png$/, '.gif');
+      await saveImage(await flowGif($state.snapshot(flow) as Flow, captures), name);
+      flash(`Saved “${name}”. Drag it into a chat or an issue.`);
+    } finally {
+      makingGif = false;
     }
   }
 
@@ -150,6 +166,7 @@
         <button class="quiet" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' })}>Library</button>
         <span class="sep"></span>
         <button class="quiet" onclick={() => window.print()} title="Save as a PDF guide">PDF</button>
+        <button class="quiet" onclick={saveGif} disabled={makingGif} title="Save the flow as a looping GIF, one step per frame">{makingGif ? 'Making GIF…' : 'GIF'}</button>
         <button class="quiet" onclick={copySteps} title="Numbered steps as text (⇧⌘C)">Copy steps <kbd>⇧⌘C</kbd></button>
         <button class="primary" onclick={copyImage} title="The whole flow as one image (⌘C)">Copy image <kbd>⌘C</kbd></button>
       </div>

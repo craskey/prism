@@ -1,6 +1,6 @@
 {
   "name": "prism",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "description": "Beyond pixels.",
   "type": "module",
@@ -35,6 +35,7 @@
     "wxt": "^0.21.3"
   },
   "dependencies": {
+    "gifenc": "^1.0.3",
     "minisearch": "^7.2.0",
     "tesseract.js": "^7.0.0"
   }

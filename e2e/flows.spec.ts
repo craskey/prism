@@ -145,3 +145,47 @@ test('stopping a flow opens its page: captions, marks, copy steps, and it lists 
   await expect(lib.getByRole('button', { name: 'Sign in' })).toBeVisible();
   await expect(lib.getByText('2 steps · ✗ 1')).toBeVisible();
 });
+
+test('GIF: one frame per step, same size, looping, saved with the flow name', async ({ page, prism, context }) => {
+  await page.goto(LOGIN);
+  await prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    await (globalThis as any).__prismTest.startFlow(tab);
+  }, LOGIN);
+  await capture(page, prism);
+  await page.locator('#password').fill('correct horse');
+  await page.locator('#go').click();
+  await page.waitForURL('**/dashboard.html');
+  await capture(page, prism);
+  const flowPage = context.waitForEvent('page');
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopFlow());
+  const fp = await flowPage;
+  await expect(fp.locator('li.step')).toHaveCount(2);
+
+  // Catch what Prism asks Chrome to download, and decode the GIF it built.
+  await fp.evaluate(() => {
+    (globalThis as any).chrome.downloads.download = async (o: { url: string; filename: string }) => {
+      const bytes = new Uint8Array(await (await fetch(o.url)).arrayBuffer());
+      // Chrome's own decoder: frame count and each frame's size.
+      const dec = new (globalThis as any).ImageDecoder({ data: bytes, type: 'image/gif' });
+      await dec.tracks.ready;
+      const count = dec.tracks.selectedTrack.frameCount;
+      const sizes = [];
+      for (let i = 0; i < count; i++) {
+        const { image } = await dec.decode({ frameIndex: i });
+        sizes.push([image.displayWidth, image.displayHeight]);
+        image.close();
+      }
+      (globalThis as any).__gif = { filename: o.filename, header: String.fromCharCode(...bytes.slice(0, 6)), count, sizes };
+      return 1;
+    };
+  });
+  await fp.getByRole('button', { name: 'GIF' }).click();
+  await expect(fp.getByRole('status')).toContainText('Saved “Sign in.gif”');
+  const gif = await fp.evaluate(() => (globalThis as any).__gif);
+  expect(gif.filename).toBe('Sign in.gif');
+  expect(gif.header).toBe('GIF89a');
+  expect(gif.count).toBe(2); // one frame per step
+  expect(gif.sizes[0][0]).toBe(960);
+  expect(gif.sizes[0]).toEqual(gif.sizes[1]); // same size, so nothing jumps
+});
