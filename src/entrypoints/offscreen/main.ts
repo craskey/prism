@@ -73,6 +73,13 @@ async function handle(msg: ToOffscreen) {
       await saveBlob('latest', await s.finish());
       return { timeouts, waited, clipped: s.clipped, scale: s.scale };
     }
+    case 'b-stop':
+      stream?.getTracks().forEach((t) => t.stop());
+      stream = undefined;
+      latest?.close();
+      latest = undefined;
+      stitcher = undefined;
+      return true;
     case 'ocr':
       for (const id of msg.ids) if (!queue.includes(id)) queue.push(id);
       void drain();

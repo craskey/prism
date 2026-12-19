@@ -212,18 +212,24 @@ async function fullPageB(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{
   const sendOff = <T>(msg: ToOffscreen) => browser.runtime.sendMessage(msg) as Promise<T>;
   let detail: string;
   let scale = m.dpr;
+  let finished = false;
   try {
     const started = await sendOff<{ videoWidth: number; videoHeight: number; error?: string }>({
       to: 'offscreen',
       type: 'b-start',
       streamId,
       viewportWidth: m.viewportWidth,
-      viewportHeight: m.viewportHeight,
+      // The stream shows the whole tab; sizing it from a scrolling box's height would squash every frame.
+      viewportHeight: m.tabHeight,
       dpr: m.dpr,
       totalHeight: m.scrollHeight,
       clip: m.clip,
     });
     if (started.error) throw new Error(started.error);
+    // A stream that isn't shaped like the tab would distort every frame: use the fallback instead.
+    const want = m.viewportWidth / m.tabHeight;
+    const got = started.videoWidth / started.videoHeight;
+    if (Math.abs(got / want - 1) > 0.02) throw new Error(`stream ${started.videoWidth}×${started.videoHeight} doesn't match the tab's shape (${m.viewportWidth}×${m.tabHeight})`);
     let prevY = m.scrollY;
     for (const [index, y] of ys.entries()) {
       const scrolledAt = Date.now();
@@ -233,10 +239,12 @@ async function fullPageB(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{
       prevY = actualY;
     }
     const fin = await sendOff<{ timeouts: number; waited: number; clipped: boolean; scale: number; error?: string }>({ to: 'offscreen', type: 'b-finish' });
+    finished = true;
     if (fin.error) throw new Error(fin.error);
     scale = fin.scale;
     detail = `${target} · ${ys.length} screens · stream ${started.videoWidth}×${started.videoHeight} · ${fin.timeouts} frame timeouts · ${fin.waited} ms waiting for frames${fin.clipped ? ' · CLIPPED' : ''}`;
   } finally {
+    if (!finished) await sendOff({ to: 'offscreen', type: 'b-stop' }).catch(() => {});
     await sendToTab(tab.id!, { type: 'fp-restore' });
   }
   const ms = Math.round(performance.now() - t0);

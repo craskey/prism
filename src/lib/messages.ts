@@ -12,6 +12,7 @@ export type PageMetrics = {
   scrollHeight: number; // of the region
   viewportHeight: number; // the region's visible height
   viewportWidth: number; // the tab viewport's width (for scale)
+  tabHeight: number; // the tab viewport's height: tab-capture streams are sized from the tab, never the region
   clip: Rect; // the region's visible box inside the tab viewport
   dpr: number;
   scrollY: number; // the region's scroll position before capture
@@ -49,6 +50,7 @@ export type ToOffscreen =
   | { to: 'offscreen'; type: 'b-start'; streamId: string; viewportWidth: number; viewportHeight: number; dpr: number; totalHeight: number; clip: Rect }
   | { to: 'offscreen'; type: 'b-grab'; y: number; scrolledAt: number }
   | { to: 'offscreen'; type: 'b-finish' }
+  | { to: 'offscreen'; type: 'b-stop' } // abandon a run: release the stream (and Chrome's sharing indicator)
   | { to: 'offscreen'; type: 'ocr'; ids: string[] }
   | { to: 'offscreen'; type: 'ocr-now'; id: string };
 

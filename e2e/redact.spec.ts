@@ -5,6 +5,8 @@ import { PARENT, expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
 
 const REDACT = `${PARENT}/redact.html`;
+// Code passed to sw.evaluate runs inside the extension, where `chrome` exists.
+declare const chrome: any;
 const ext = (prism: any) => `chrome-extension://${new URL(prism.sw.url()).host}`;
 
 async function captureVisible(page: Page, prism: any) {
