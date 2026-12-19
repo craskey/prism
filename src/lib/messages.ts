@@ -40,7 +40,8 @@ export type ToBackground =
   | { to: 'bg'; type: 'open-capture'; id: string }
   | { to: 'bg'; type: 'trash'; id: string }
   | { to: 'bg'; type: 'index' } // OCR any capture that hasn't been read yet
-  | { to: 'bg'; type: 'open-library' }
+  | { to: 'bg'; type: 'open-library'; leave?: boolean } // leave: the page asking is done (e.g. its video went to Trash)
+  | { to: 'bg'; type: 'ask-media'; camera: boolean; mic: boolean } // the one-time camera / mic permission page
   | { to: 'bg'; type: 'menu-capture'; mode: 'area' | 'visible' | 'full' } // from the toolbar menu
   | { to: 'bg'; type: 'download'; id: string; dataUrl: string } // thumbnail Save, named after the capture
   // Flows (SPEC §7)

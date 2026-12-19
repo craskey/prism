@@ -95,7 +95,7 @@
     flash('Copied. Paste anywhere.');
   }
 
-  const editStep = (c: Capture) => window.open(browser.runtime.getURL(`/editor.html#${c.id}`), '_blank');
+  const editStep = (c: Capture) => browser.runtime.sendMessage({ to: 'bg', type: 'open-capture', id: c.id });
   const bold = (md: string) => md.replace(/[&<>]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[ch]!).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 
   onMount(async () => {

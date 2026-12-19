@@ -237,7 +237,7 @@
     }
   }
 
-  const edit = (c: Capture) => window.open(browser.runtime.getURL(isVideo(c) ? `/video.html#${c.id}` : `/editor.html#${c.id}`), '_blank');
+  const edit = (c: Capture) => browser.runtime.sendMessage({ to: 'bg', type: 'open-capture', id: c.id });
 
   async function toTrash(c: Capture) {
     const i = ordered.indexOf(c);

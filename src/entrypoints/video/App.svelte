@@ -161,8 +161,8 @@
   async function remove() {
     if (!capture) return;
     await trashCapture(capture.id);
-    await browser.runtime.sendMessage({ to: 'bg', type: 'open-library' });
-    window.close();
+    // Done here: back to the Library (this tab becomes it, or goes away if the Library is open).
+    await browser.runtime.sendMessage({ to: 'bg', type: 'open-library', leave: true });
   }
 
   // Drag the file straight into a chat or a ticket.

@@ -32,8 +32,8 @@ export default defineBackground(() => {
   browser.runtime.onInstalled.addListener(() => {
     browser.contextMenus.create({ id: 'open-library', title: 'Open Library', contexts: ['action'] });
   });
-  browser.contextMenus.onClicked.addListener((info) => info.menuItemId === 'open-library' && openLibrary());
-  browser.commands.onCommand.addListener((command) => command === 'open-library' && openLibrary());
+  browser.contextMenus.onClicked.addListener((info, tab) => info.menuItemId === 'open-library' && openLibrary(tab));
+  browser.commands.onCommand.addListener((command, tab) => command === 'open-library' && openLibrary(tab));
 
   // Trash empties itself after 30 days.
   void purgeTrash();
@@ -52,7 +52,34 @@ export default defineBackground(() => {
 
 const log = (entry: Omit<SpikeEntry, 'id' | 'at'>) => addLog(entry);
 
-const openLibrary = () => browser.tabs.create({ url: browser.runtime.getURL('/library.html') });
+// ── navigation: one tab per Prism page ────────────────────────────────────────
+// A page that's already open is switched to, never duplicated. The Library is one tab: from another
+// Prism page it opens in that same tab. Captures, flows and videos open next to where you are.
+
+const EXT = browser.runtime.getURL('/');
+// The toolbar menu closes itself after a click, so it's never a place to open a page "in".
+const isPrismPage = (t?: Browser.tabs.Tab) => !!t?.url?.startsWith(EXT) && !t.url.includes('/popup.html');
+
+async function openPage(path: string, from?: Browser.tabs.Tab, opts: { here?: boolean; leave?: boolean; samePage?: boolean } = {}) {
+  const url = browser.runtime.getURL(path as '/library.html');
+  const page = url.split(/[?#]/)[0]!;
+  const open = await browser.tabs.query({ url: `${EXT}*` });
+  // samePage: any tab of this page will do (the Library; the permission page, whatever it asked for).
+  const existing = open.find((t) => (opts.samePage ? t.url?.split(/[?#]/)[0] === page : t.url === url));
+  if (existing?.id) {
+    if (existing.url !== url) await browser.tabs.update(existing.id, { url });
+    await browser.tabs.update(existing.id, { active: true });
+    await browser.windows.update(existing.windowId, { focused: true }).catch(() => {});
+    if (opts.leave && from?.id && from.id !== existing.id) await browser.tabs.remove(from.id);
+    return;
+  }
+  if ((opts.here || opts.leave) && from?.id && isPrismPage(from)) return void (await browser.tabs.update(from.id, { url }));
+  await browser.tabs.create({ url, ...(from?.id && from.index !== undefined && { index: from.index + 1, windowId: from.windowId }) });
+}
+
+const openLibrary = (from?: Browser.tabs.Tab, leave = false) => openPage('/library.html', from, { here: true, leave, samePage: true });
+const askMedia = (camera: boolean, mic: boolean, tabId?: number) =>
+  openPage(`/media-access.html?camera=${camera ? 1 : 0}&mic=${mic ? 1 : 0}${tabId ? `&tab=${tabId}` : ''}`, undefined, { samePage: true });
 
 // Every capture is saved (secrets hidden as removable **** layers, original untouched), then read by
 // OCR in the background so it becomes searchable. Returns what to copy.
@@ -153,10 +180,10 @@ async function stopFlow() {
   await browser.tabs.sendMessage(s.tabId, { type: 'flow-ended' }, { frameId: 0 }).catch(() => {});
   const f = await getFlow(s.flowId);
   if (f && !f.steps.length) await putFlow({ ...f, deletedAt: Date.now() }); // nothing captured: nothing to keep
-  else if (f) await openFlow(f.id); // see what you recorded
+  else if (f) await openFlow(f.id, await browser.tabs.get(s.tabId).catch(() => undefined)); // see what you recorded, next to where you were
 }
 
-const openFlow = (id: string) => browser.tabs.create({ url: browser.runtime.getURL(`/flow-view.html#${id}`) });
+const openFlow = (id: string, from?: Browser.tabs.Tab) => openPage(`/flow-view.html#${id}`, from);
 
 async function toggleFlow(tab: Browser.tabs.Tab) {
   if (await flowSession()) return stopFlow();
@@ -226,7 +253,7 @@ async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; err
       const needCam = recCamera && st.camera !== 'granted';
       const needMic = recMic && st.mic !== 'granted';
       if (needCam || needMic) {
-        await browser.tabs.create({ url: browser.runtime.getURL(`/media-access.html?camera=${needCam ? 1 : 0}&mic=${needMic ? 1 : 0}&tab=${tab.id}`) });
+        await askMedia(needCam, needMic, tab.id);
         return { ok: false, needsPermission: true };
       }
     }
@@ -371,7 +398,7 @@ function stopRecording(keep: boolean) {
       await hideBubble(s.tabId);
       await setRecSession(null);
       await badge(null);
-      if (r?.id) await browser.tabs.create({ url: browser.runtime.getURL(`/video.html#${r.id}`) });
+      if (r?.id) await openPage(`/video.html#${r.id}`, await browser.tabs.get(s.tabId).catch(() => undefined));
       return r?.id ?? null;
     } finally {
       stopping = null;
@@ -452,7 +479,7 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     case 'open-capture': {
       // A recording opens in the video page, everything else in the editor.
       const page = (await getCapture(msg.id))?.kind === 'video' ? 'video' : 'editor';
-      return browser.tabs.create({ url: browser.runtime.getURL(`/${page}.html#${msg.id}`) });
+      return openPage(`/${page}.html#${msg.id}`, sender.tab);
     }
     case 'trash':
       return trashCapture(msg.id);
@@ -511,7 +538,7 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     case 'flow-undo':
       return undoStep();
     case 'open-flow':
-      return openFlow(msg.id);
+      return openFlow(msg.id, sender.tab);
     case 'flow-status':
       return { ...(await flowState()), allowed: await browser.permissions.contains(ALL_SITES) };
     case 'download': {
@@ -525,7 +552,9 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return;
     }
     case 'open-library':
-      return openLibrary();
+      return openLibrary(sender.tab, msg.leave);
+    case 'ask-media':
+      return askMedia(msg.camera, msg.mic);
     case 'ocr-now': {
       await ensureOffscreen();
       const r = (await browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr-now', id: msg.id } satisfies ToOffscreen)) as { lines: OcrLines };

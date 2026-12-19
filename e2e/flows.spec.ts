@@ -161,11 +161,14 @@ test('stopping a flow opens its page: captions, copy steps, tall image, and it l
   // Search finds it by the text in any step.
   await lib.getByRole('searchbox').fill('Wrong password');
   await expect(lib.getByRole('option', { name: 'Flow: Sign in' })).toBeVisible();
-  // Enter on the card opens the flow.
+  // Enter on the card opens the flow: it's already open (from Stop), so Prism switches to it.
   await lib.getByRole('searchbox').press('Enter');
-  const opened = context.waitForEvent('page');
+  const flowTabs = () => context.pages().filter((p) => p.url().includes('/flow-view.html#'));
+  expect(flowTabs()).toHaveLength(1);
   await lib.keyboard.press('Enter');
-  expect((await opened).url()).toContain('/flow-view.html#');
+  await lib.waitForTimeout(500);
+  expect(flowTabs()).toHaveLength(1);
+  expect(await flowTabs()[0]!.evaluate(() => document.visibilityState)).toBe('visible');
 });
 
 test('GIF: one frame per step, same size, looping, saved with the flow name', async ({ page, prism, context }) => {

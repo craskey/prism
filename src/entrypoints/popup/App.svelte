@@ -25,15 +25,12 @@
   const allowed = (name: 'camera' | 'microphone') =>
     navigator.permissions.query({ name: name as PermissionName }).then((p) => p.state === 'granted', () => false);
   async function toggleMedia(which: 'camera' | 'mic') {
-    if (which === 'camera') camera = !camera;
-    else mic = !mic;
+    const on = which === 'camera' ? (camera = !camera) : (mic = !mic);
     await setPrefs({ recCamera: camera, recMic: mic });
-    const needCam = camera && !(await allowed('camera'));
-    const needMic = mic && !(await allowed('microphone'));
-    if (needCam || needMic) {
-      await browser.tabs.create({ url: browser.runtime.getURL(`/media-access.html?camera=${needCam ? 1 : 0}&mic=${needMic ? 1 : 0}`) });
-      window.close();
-    }
+    // Off is just off. On asks for that one device, and only if Prism isn't allowed it yet.
+    if (!on || (await allowed(which === 'camera' ? 'camera' : 'microphone'))) return;
+    await browser.runtime.sendMessage({ to: 'bg', type: 'ask-media', camera: which === 'camera', mic: which === 'mic' });
+    window.close();
   }
 
   async function startRecording() {
