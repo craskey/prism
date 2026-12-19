@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { fade, fly, scale } from 'svelte/transition';
   import MiniSearch from 'minisearch';
   import {
     TRASH_DAYS,
@@ -473,7 +474,7 @@
         Settings
       </button>
       {#if settingsOpen}
-        <div class="settings">
+        <div class="settings" transition:fly={{ y: 6, duration: 120 }}>
           <label class="toggle">
             <input type="checkbox" checked={copyAtScreenSize} onchange={toggleScreenSize} />
             <span>
@@ -557,8 +558,9 @@
         {#each grouped as g (g.label)}
         {#if g.label}<h3 class="group">{g.label} <span class="count">{g.items.length}</span></h3>{/if}
         <div class="grid">
-        {#each g.items as c (c.id)}
+        {#each g.items as c, i (c.id)}
           <div
+            style="--i:{Math.min(i, 10)}"
             class="card"
             class:selected={c.id === selectedId}
             data-id={c.id}
@@ -625,8 +627,8 @@
 </div>
 
 {#if preview}
-  <div class="preview" role="dialog" aria-label="Preview" onclick={closePreview} onkeydown={() => {}} tabindex="-1">
-    <figure onclick={(e) => e.stopPropagation()} onkeydown={() => {}} role="presentation">
+  <div class="preview" role="dialog" aria-label="Preview" onclick={closePreview} onkeydown={() => {}} tabindex="-1" transition:fade={{ duration: 120 }}>
+    <figure onclick={(e) => e.stopPropagation()} onkeydown={() => {}} role="presentation" transition:scale={{ start: 0.98, duration: 160, opacity: 1 }}>
       {#if previewUrl}
         <!-- The rendered image sits at its crop position, so OCR word boxes (original pixels) line up. -->
         <svg
@@ -667,7 +669,7 @@
   </div>
 {/if}
 
-{#if toast}<div class="toast" role="status">{toast}</div>{/if}
+{#if toast}<div class="toast" role="status" transition:fly={{ y: 8, duration: 120 }}>{toast}</div>{/if}
 {#if dropping}<div class="drop" aria-hidden="true"><span>Drop images to add them</span></div>{/if}
 
 <style>
@@ -957,7 +959,7 @@
     border-radius: 6px;
   }
   .group-by button.on {
-    background: var(--surface);
+    background: var(--raised);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   }
   .rename {
@@ -1000,12 +1002,21 @@
     min-width: 0;
     color: var(--text);
   }
+  /* Cards rise in gently when they first appear (not on every refresh: they're keyed). */
   .card {
+    animation: appear var(--slow) var(--ease) backwards;
+    animation-delay: calc(var(--i, 0) * 18ms);
     border-radius: 10px;
     outline: none;
     cursor: default;
     content-visibility: auto;
     contain-intrinsic-size: 240px 220px;
+  }
+  @keyframes appear {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
   }
   .thumb {
     position: relative;
@@ -1122,13 +1133,7 @@
     padding: 32px;
     background: rgba(14, 14, 18, 0.7);
     backdrop-filter: blur(4px);
-    animation: fade 120ms var(--ease);
     z-index: 10;
-  }
-  @keyframes fade {
-    from {
-      opacity: 0;
-    }
   }
   figure {
     margin: 0;
@@ -1193,13 +1198,6 @@
     box-shadow: var(--shadow);
     font-weight: 500;
     z-index: 20;
-    animation: rise 120ms var(--ease);
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 8px);
-    }
   }
   .drop {
     position: fixed;

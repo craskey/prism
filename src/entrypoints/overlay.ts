@@ -171,7 +171,7 @@ function mount() {
     bar.querySelector('[data-a="element"]')!.classList.toggle('on', m === 'element');
     hl.hidden = true;
     loupe.hidden = m !== 'area';
-    hint.textContent = m === 'area' ? 'Drag to select · click an element · C copies color' : 'Click to capture · ⇧ click a scrolling box for all of it · ↑ parent · ↓ child · Space for area';
+    hint.textContent = m === 'area' ? 'Drag to select · click an element · C copies color' : 'Click to capture · ⇧ whole scrolling box · ↑↓ parent / child';
     hit = null;
     ups.length = 0;
     if (m === 'element') {
@@ -566,7 +566,7 @@ function mount() {
       const k = e.key.toLowerCase();
       if (k === 'e') void send({ to: 'bg', type: 'open-capture', id: latest.dataset.id! });
       else if (k === 'l') void send({ to: 'bg', type: 'open-library' });
-      else if (e.key === 'Escape') thumbs.replaceChildren();
+      else if (e.key === 'Escape') [...thumbs.children].forEach(dismiss);
       else return;
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -577,12 +577,18 @@ function mount() {
 
   // ── thumbnails ──────────────────────────────────────────────────────────────
 
+  // Slide away, then remove. (Before a capture they go instantly instead: see prepare-capture.)
+  function dismiss(el: Element) {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 130);
+  }
+
   function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0) {
     while (thumbs.children.length >= MAX_THUMBS) thumbs.firstElementChild!.remove();
     const el = document.createElement('div');
     el.className = 'thumb';
     el.innerHTML = `<canvas></canvas>
-<p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
+<p class="status${copied ? '' : ' fail'}"><b>${copied ? (hidden ? 'Copied.' : 'Copied. Paste anywhere.') : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
 <div class="actions">
   <button data-t="copy">Copy</button><button data-t="edit">Edit <kbd>E</kbd></button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>
@@ -637,9 +643,9 @@ function mount() {
         el.remove();
       }
     });
-    let timer = setTimeout(() => el.remove(), THUMB_MS);
+    let timer = setTimeout(() => dismiss(el), THUMB_MS);
     el.addEventListener('mouseenter', () => clearTimeout(timer));
-    el.addEventListener('mouseleave', () => (timer = setTimeout(() => el.remove(), THUMB_MS)));
+    el.addEventListener('mouseleave', () => (timer = setTimeout(() => dismiss(el), THUMB_MS)));
     el.dataset.id = id;
     thumbs.append(el);
   }

@@ -118,14 +118,14 @@ function one(l: Layer, steps: Map<string, number>): string {
       return `<image data-id="${l.id}" href="${l.patch}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`;
     case 'step': {
       const n = steps.get(l.id)!;
-      return `<g data-id="${l.id}"><circle cx="${l.at.x}" cy="${l.at.y}" r="${l.r}" fill="${l.color}" stroke="#FFFFFF" stroke-width="${l.r * 0.12}"/><text x="${l.at.x}" y="${l.at.y}" fill="${halo(l.color) === '#FFFFFF' ? '#FFFFFF' : '#0E0E12'}" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.r * 1.1}" text-anchor="middle" dominant-baseline="central">${n}</text></g>`;
+      return `<g data-id="${l.id}"><circle cx="${l.at.x}" cy="${l.at.y}" r="${l.r}" fill="${l.color}" stroke="#FFFFFF" stroke-width="${l.r * 0.12}"/><text x="${l.at.x}" y="${l.at.y}" fill="${halo(l.color) === '#FFFFFF' ? '#FFFFFF' : '#0E0E12'}" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="600" font-size="${l.r * 1.1}" text-anchor="middle" dominant-baseline="central">${n}</text></g>`;
     }
     case 'pen':
       return `<polyline data-id="${l.id}" points="${l.points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}" stroke-linecap="round" stroke-linejoin="round"/>`;
     case 'text': {
       const lines = l.text.split('\n');
       const tspans = lines.map((line, i) => `<tspan x="${l.at.x}" dy="${i === 0 ? 0 : l.size * 1.25}">${esc(line) || ' '}</tspan>`).join('');
-      return `<text data-id="${l.id}" x="${l.at.x}" y="${l.at.y}" fill="${l.color}" stroke="${halo(l.color)}" stroke-width="${l.size * 0.16}" paint-order="stroke" stroke-linejoin="round" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.size}" dominant-baseline="hanging">${tspans}</text>`;
+      return `<text data-id="${l.id}" x="${l.at.x}" y="${l.at.y}" fill="${l.color}" stroke="${halo(l.color)}" stroke-width="${l.size * 0.16}" paint-order="stroke" stroke-linejoin="round" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-weight="600" font-size="${l.size}" dominant-baseline="hanging">${tspans}</text>`;
     }
     default:
       return '';

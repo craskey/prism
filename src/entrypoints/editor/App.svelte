@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { fly } from 'svelte/transition';
   import { displayTitle, fileName, getCapture, latestCapture, makeThumb, saveEdit, setTitle, type Capture } from '@/lib/captures';
   import { saveImage } from '@/lib/download';
   import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
@@ -704,7 +705,7 @@
       {/if}
       {#if zoom !== 1}<div class="zoom mono">{Math.round(zoom * 100)}%</div>{/if}
       {#if gate}
-        <div class="gate" role="alertdialog" aria-label="Secret visible">
+        <div class="gate" role="alertdialog" aria-label="Secret visible" transition:fly={{ y: 8, duration: 120 }}>
           <span><strong>This capture shows {describe(pendingSecrets)}.</strong> Hide it before it leaves?</span>
           <button class="quiet" onclick={() => (gate === 'copy' ? copy(true) : save(true))}>{gate === 'copy' ? 'Copy anyway' : 'Save anyway'}</button>
           <button
@@ -718,7 +719,7 @@
         </div>
       {/if}
     {/if}
-    {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+    {#if toast}<div class="toast" role="status" transition:fly={{ y: 8, duration: 120 }}>{toast}</div>{/if}
   </main>
 
   <aside class="panel">
@@ -820,7 +821,12 @@
 
     <section class="keys">
       <h2>Shortcuts</h2>
-      <p class="muted">⌘Z undo · ⇧⌘Z redo · ⌘C copy image or selected text · ⇧⌘C copy all text · ⌘A select all text · ⌘S save · ⌫ delete · arrows nudge · ⌘± zoom · double-click a label to edit</p>
+      <dl>
+        {#each [['⌘C', 'Copy image, or selected text'], ['⇧⌘C', 'Copy all text'], ['⌘S', 'Save'], ['⌘Z', 'Undo'], ['⇧⌘Z', 'Redo'], ['⌫', 'Delete selected'], ['← →', 'Nudge'], ['⌘ ±', 'Zoom']] as [k, v] (k)}
+          <dt><kbd>{k}</kbd></dt>
+          <dd>{v}</dd>
+        {/each}
+      </dl>
     </section>
   </aside>
 </div>
@@ -1139,7 +1145,7 @@
     min-width: 40px;
     border: 1px dashed var(--signal);
     background: transparent;
-    font-family: Inter, system-ui, sans-serif;
+    font-family: var(--font);
     font-weight: 600;
     line-height: 1.25;
     resize: none;
@@ -1174,13 +1180,6 @@
     bottom: 64px;
     padding: 8px 14px;
     font-weight: 500;
-    animation: rise 120ms var(--ease);
-  }
-  @keyframes rise {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 8px);
-    }
   }
   .empty {
     color: var(--muted);
@@ -1232,7 +1231,7 @@
     height: 28px;
   }
   .sizes button.on {
-    background: var(--surface);
+    background: var(--raised);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   }
   .env {
@@ -1255,10 +1254,20 @@
   .env a {
     color: var(--text);
   }
-  .keys p {
+  .keys dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 12px;
     margin: 0;
     font-size: 12px;
-    line-height: 1.6;
+    align-items: center;
+  }
+  .keys dt {
+    justify-self: start;
+  }
+  .keys dd {
+    margin: 0;
+    color: var(--muted);
   }
   @media (max-width: 800px) {
     .app {
