@@ -736,7 +736,11 @@ function mount() {
   browser.runtime.onMessage.addListener((msg: ToOverlay, _sender, sendResponse) => {
     switch (msg.type) {
       case 'open':
-        openOn(msg.snapshot, msg.t0).then(() => sendResponse(true));
+        openOn(msg.snapshot, msg.t0).then(() => {
+          sendResponse(true);
+          if (msg.then === 'visible') captureVisible();
+          if (msg.then === 'full') captureFullPage();
+        });
         return true;
       case 'repeat':
         repeatOn(msg.snapshot).then(() => sendResponse(true));

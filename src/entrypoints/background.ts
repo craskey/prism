@@ -17,7 +17,6 @@ export default defineBackground(() => {
     if (command === 'open-overlay') openOverlay(tab, Date.now());
     if (command === 'repeat-capture') repeatLastArea(tab);
   });
-  browser.action.onClicked.addListener((tab) => tab.id && openOverlay(tab, Date.now()));
 
   // The Library has no default shortcut (Chrome allows 4; SPEC §15.2), so it lives on the icon's menu.
   browser.runtime.onInstalled.addListener(() => {
@@ -81,13 +80,13 @@ async function captureVisible(windowId: number): Promise<string> {
 }
 
 // Frozen frame (SPEC §5.1): snapshot first, then the overlay is drawn on top of that still image.
-async function openOverlay(tab: Browser.tabs.Tab, t0: number) {
+async function openOverlay(tab: Browser.tabs.Tab, t0: number, then?: 'visible' | 'full') {
   try {
     // Inject first: prepare-capture hides Prism's thumbnails and masks shown passwords before the snapshot.
     await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
     await prepareTab(tab.id!);
     const snapshot = await captureVisible(tab.windowId!);
-    await sendToTab(tab.id!, { type: 'open', snapshot, t0 });
+    await sendToTab(tab.id!, { type: 'open', snapshot, t0, then });
   } catch (e) {
     await log({ spike: 'latency', ok: false, detail: `Could not open on this page: ${String(e)}`, url: tab.url });
   }
@@ -130,6 +129,12 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return trashCapture(msg.id);
     case 'index':
       return indexCaptures();
+    case 'menu-capture': {
+      // The menu has closed; capture the tab it was opened over.
+      const [active] = await browser.tabs.query({ active: true, currentWindow: true });
+      if (active?.id) void openOverlay(active, Date.now(), msg.mode === 'area' ? undefined : msg.mode);
+      return;
+    }
     case 'open-library':
       return openLibrary();
     case 'ocr-now': {

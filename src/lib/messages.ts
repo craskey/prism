@@ -31,6 +31,7 @@ export type ToBackground =
   | { to: 'bg'; type: 'trash'; id: string }
   | { to: 'bg'; type: 'index' } // OCR any capture that hasn't been read yet
   | { to: 'bg'; type: 'open-library' }
+  | { to: 'bg'; type: 'menu-capture'; mode: 'area' | 'visible' | 'full' } // from the toolbar menu
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
 
 // Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already hidden.
@@ -38,7 +39,8 @@ export type Saved = { id: string; dataUrl: string; ms: number; hidden: number };
 
 // background → overlay (top frame)
 export type ToOverlay =
-  | { type: 'open'; snapshot: string; t0: number }
+  // `then`: capture right away instead of waiting for a selection (from the toolbar menu).
+  | { type: 'open'; snapshot: string; t0: number; then?: 'visible' | 'full' }
   | { type: 'repeat'; snapshot: string }
   | { type: 'prepare-capture' }
   | { type: 'fp-prepare'; target: ScrollTarget }
