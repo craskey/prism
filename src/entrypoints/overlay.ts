@@ -200,7 +200,7 @@ function mount() {
   }
 
   // One path for every capture. With secrets on screen, Prism saves first so the clipboard gets the
-  // blurred version; otherwise the original is copied at once and saved alongside.
+  // version with them hidden; otherwise the original is copied at once and saved alongside.
   function deliver(kind: CaptureKind, original: Promise<Blob>, sensitive: Promise<Sensitive[]>, t0: number, detail = '') {
     const save = Promise.all([original, sensitive]).then(async ([b, sens]) =>
       send<Saved>({ to: 'bg', type: 'save', dataUrl: await blobToDataUrl(b), meta: meta(kind, scale), sensitive: sens }),
@@ -214,8 +214,8 @@ function mount() {
       const ms = Math.round(performance.now() - t0);
       const saved = await save;
       shutter();
-      thumb(saved.dataUrl, saved.id, c.ok, saved.blurred);
-      const extra = saved.blurred ? ` · ${saved.blurred} blurred` : '';
+      thumb(saved.dataUrl, saved.id, c.ok, saved.hidden);
+      const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
       void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
     })();
   }
@@ -252,8 +252,8 @@ function mount() {
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;
         shutter();
-        thumb(saved.dataUrl, saved.id, c.ok, saved.blurred);
-        const extra = saved.blurred ? ` · ${saved.blurred} blurred` : '';
+        thumb(saved.dataUrl, saved.id, c.ok, saved.hidden);
+        const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
         void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `${kind}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
       } catch (e) {
         rejectBlob(e);
@@ -548,12 +548,12 @@ function mount() {
 
   // ── thumbnails ──────────────────────────────────────────────────────────────
 
-  function thumb(dataUrl: string, id: string, copied: boolean, blurred = 0) {
+  function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0) {
     while (thumbs.children.length >= MAX_THUMBS) thumbs.firstElementChild!.remove();
     const el = document.createElement('div');
     el.className = 'thumb';
     el.innerHTML = `<canvas></canvas>
-<p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>${blurred ? ` ${blurred} secret${blurred === 1 ? '' : 's'} blurred.` : ''}</p>
+<p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
 <div class="actions">
   <button data-t="copy">Copy</button><button data-t="edit">Edit</button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>

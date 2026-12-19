@@ -73,10 +73,11 @@ test('undo removes and redo restores', async ({ page, prism, context }) => {
   await expect(boxes).toHaveCount(1);
 });
 
-test('blur pixelates the region in the export', async ({ page, prism, context }) => {
+test('redact as blur pixelates the region in the export', async ({ page, prism, context }) => {
   const { editor, at } = await setup(page, prism, context);
   // The parent page title text sits around here; after blur, neighbouring pixels in a block match.
   await editor.keyboard.press('x');
+  await editor.getByRole('radio', { name: 'Blur' }).click();
   await drag(editor, at(0.14, 0.03), at(0.47, 0.1));
   await exported(editor, page);
   const a = await px(page, 0.2, 0.06);
@@ -151,4 +152,16 @@ test('spotlight dims everything outside it and leaves the inside untouched', asy
   expect(await px(page, 0.5, 0.5)).toEqual(inside0);
   const outside1 = await px(page, 0.05, 0.95);
   expect(outside1[0]!).toBeLessThan(outside0[0]! * 0.6); // clearly darker
+});
+
+test('redact as **** paints the region in its own background with asterisks', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('x');
+  await expect(editor.getByRole('radio', { name: '****' })).toHaveAttribute('aria-checked', 'true'); // the default
+  await drag(editor, at(0.14, 0.03), at(0.47, 0.1));
+  await expect(editor.locator('svg[role="img"] g[data-id] text')).toContainText('****');
+  await exported(editor, page);
+  // The page background here is white, so the mask is white with dark asterisks: the far left
+  // padding of the box is background-coloured.
+  expect(await px(page, 0.143, 0.065)).toEqual([255, 255, 255, 255]);
 });

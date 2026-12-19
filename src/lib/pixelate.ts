@@ -27,12 +27,3 @@ export async function pixelatePatch(img: CanvasImageSource, box: Box): Promise<s
   pixelateInto(c.getContext('2d')!, img, box, 0, 0);
   return blobToDataUrl(await c.convertToBlob({ type: 'image/png' }));
 }
-
-// The whole image with some regions pixelated: what gets copied when secrets are found.
-export async function renderPixelated(img: ImageBitmap, boxes: Box[]): Promise<Blob> {
-  const c = new OffscreenCanvas(img.width, img.height);
-  const ctx = c.getContext('2d')!;
-  ctx.drawImage(img, 0, 0);
-  for (const b of boxes) pixelateInto(ctx, img, b);
-  return c.convertToBlob({ type: 'image/png' });
-}

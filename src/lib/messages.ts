@@ -33,8 +33,8 @@ export type ToBackground =
   | { to: 'bg'; type: 'open-library' }
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
 
-// Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already blurred.
-export type Saved = { id: string; dataUrl: string; ms: number; blurred: number };
+// Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already hidden.
+export type Saved = { id: string; dataUrl: string; ms: number; hidden: number };
 
 // background → overlay (top frame)
 export type ToOverlay =

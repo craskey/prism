@@ -70,6 +70,17 @@ export function isPasswordLike(el: Element): el is HTMLInputElement {
   return /pass(word|code)?|pwd|secret|\bpin\b/i.test(`${el.name} ${el.id} ${el.getAttribute('aria-label') ?? ''} ${el.placeholder}`);
 }
 
+// From computed border and padding: for form fields Chrome's clientLeft already includes the padding,
+// so adding padding to it would leave the first characters uncovered.
+function textArea(el: HTMLElement, r: DOMRect): Rect {
+  const s = getComputedStyle(el);
+  const left = parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft);
+  const top = parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop);
+  const right = parseFloat(s.borderRightWidth) + parseFloat(s.paddingRight);
+  const bottom = parseFloat(s.borderBottomWidth) + parseFloat(s.paddingBottom);
+  return { x: r.x + left, y: r.y + top, width: Math.max(1, r.width - left - right), height: Math.max(1, r.height - top - bottom) };
+}
+
 const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'CANVAS', 'VIDEO', 'IMG']);
 
 // All sensitive spans in the document, as viewport rects (CSS px).
@@ -100,17 +111,14 @@ export function scanDocument(skip?: Element, within?: Rect, root: Element = docu
     }
   }
 
-  // Field values aren't text nodes; a field holding a secret (or any password) is covered whole.
+  // Field values aren't text nodes; a field holding a secret (or any password) is covered across its
+  // text area (inside border and padding), so the field keeps its frame and **** matches the text size.
   for (const el of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) {
     if (skip?.contains(el) || !el.value) continue;
     const r = el.getBoundingClientRect();
     if (!visible(r)) continue;
-    if (isPasswordLike(el)) {
-      found.push({ kind: 'secret', rect: toRect(r) });
-      continue;
-    }
-    const m = findSensitive(el.value)[0];
-    if (m) found.push({ kind: m.kind, rect: toRect(r) });
+    const kind: SensitiveKind | undefined = isPasswordLike(el) ? 'secret' : findSensitive(el.value)[0]?.kind;
+    if (kind) found.push({ kind, rect: textArea(el, r) });
   }
   return found;
 }

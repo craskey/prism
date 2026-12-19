@@ -1,10 +1,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
-  import { pixelatePatch } from '@/lib/pixelate';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
   import { AUTO_BLUR, type Sensitive } from '@/lib/redact';
-  import { isCovered } from '@/lib/redact-apply';
+  import { getRedactStyle, isCovered, maskLayer, redactLayer, setRedactStyle, type RedactStyle } from '@/lib/redact-apply';
   import {
     COLORS,
     MARKERS,
@@ -21,7 +20,7 @@
     type Pt,
   } from '@/editor/doc';
 
-  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'blur' | 'step' | 'pen' | 'crop';
+  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'redact' | 'step' | 'pen' | 'crop';
 
   const TOOLS: { id: Tool; key: string; label: string; icon: string }[] = [
     { id: 'select', key: 'V', label: 'Select', icon: '<path d="M4 3l9 4.2-3.8 1.3L7.9 12.3z" fill="currentColor"/>' },
@@ -30,7 +29,7 @@
     { id: 'highlight', key: 'H', label: 'Highlighter', icon: '<path d="M9.5 2.5l4 4-6 6H3.5v-4z"/><path d="M2 14.5h12" stroke-opacity=".55"/>' },
     { id: 'spotlight', key: 'S', label: 'Spotlight', icon: '<rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="currentColor" fill-opacity=".28" stroke="none"/><rect x="5" y="5" width="6" height="6" rx="1"/>' },
     { id: 'text', key: 'T', label: 'Text', icon: '<path d="M3 4V3h10v1M8 3v10M6 13h4"/>' },
-    { id: 'blur', key: 'X', label: 'Blur', icon: '<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M2.5 6.2h11M2.5 9.8h11M6.2 2.5v11M9.8 2.5v11" stroke-opacity=".55"/>' },
+    { id: 'redact', key: 'X', label: 'Redact', icon: '<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7l1 1m0-1l-1 1M7.5 7l1 1m0-1l-1 1M10.5 7l1 1m0-1l-1 1" stroke-width="1.2"/>' },
     { id: 'step', key: 'N', label: 'Step number', icon: '<circle cx="8" cy="8" r="5.5"/><path d="M7 6.2l1.3-.9V11"/>' },
     { id: 'pen', key: 'P', label: 'Pen', icon: '<path d="M3 13c2-1 2.5-4 5-5.5S12 6 13 3"/>' },
     { id: 'crop', key: 'C', label: 'Crop', icon: '<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>' },
@@ -51,6 +50,8 @@
   let tool = $state<Tool>('select');
   let color = $state(COLORS[0]!);
   let marker = $state(MARKERS[0]!); // highlighter ink, separate from the pen colour
+  let redactStyle = $state<RedactStyle>('stars');
+  void getRedactStyle().then((s) => (redactStyle = s));
   let sizeIndex = $state(1);
   let selectedId = $state<string | null>(null);
 
@@ -164,7 +165,7 @@
   const pending = $derived(sensitive.filter((x) => !isCovered(x.box, doc.layers)));
   const pendingSecrets = $derived(pending.filter((x) => AUTO_BLUR.includes(x.kind)));
   const pendingPersonal = $derived(pending.filter((x) => !AUTO_BLUR.includes(x.kind)));
-  const blurredCount = $derived(sensitive.length - pending.length);
+  const hiddenCount = $derived(sensitive.length - pending.length);
   let gate = $state<null | 'copy' | 'save'>(null);
 
   const NOUN: Record<string, [string, string]> = { email: ['email', 'emails'], phone: ['phone number', 'phone numbers'], secret: ['secret', 'secrets'], card: ['card number', 'card numbers'] };
@@ -174,15 +175,25 @@
     return [...counts].map(([k, n]) => `${n} ${NOUN[k]![n === 1 ? 0 : 1]}`).join(' · ');
   }
 
-  async function blurItems(items: Sensitive[]) {
+  // Hidden in the remembered redact style ("****" by default).
+  async function hideItems(items: Sensitive[]) {
     if (!img || !items.length) return;
-    const layers: Layer[] = await Promise.all(
-      items.map(async (x) => {
-        const box = clampBox(x.box);
-        return { id: uid(), type: 'blur' as const, box, patch: await pixelatePatch(img!, box), color: '', stroke: 0 };
-      }),
-    );
+    const layers = await Promise.all(items.map((x) => redactLayer(img!, x.box, redactStyle)));
     commit({ ...doc, layers: [...doc.layers, ...layers] });
+  }
+
+  // A redaction is re-made from the original pixels wherever it ends up: a blur carrying its old
+  // patch would show the real content where it used to be, and **** picks up the new colours.
+  async function rehide(l: Layer): Promise<Layer> {
+    if (l.type === 'blur') return { ...(await redactLayer(img!, l.box, 'blur')), id: l.id };
+    if (l.type === 'mask') return { ...maskLayer(img!, l.box), id: l.id };
+    return l;
+  }
+
+  async function pickRedactStyle(style: RedactStyle) {
+    redactStyle = style;
+    void setRedactStyle(style);
+    if (selected?.type === 'blur' || selected?.type === 'mask') replaceLayer({ ...(await redactLayer(img!, selected.box, style)), id: selected.id });
   }
   let textSel = $state<{ a: number; b: number } | null>(null);
   let overText = $state(false);
@@ -206,7 +217,7 @@
       if (Math.hypot(p.x - l.a.x, p.y - l.a.y) <= r) return 'a';
       if (Math.hypot(p.x - l.b.x, p.y - l.b.y) <= r) return 'b';
     }
-    if (l.type === 'box' || l.type === 'blur' || l.type === 'highlight' || l.type === 'spotlight') {
+    if (l.type === 'box' || l.type === 'blur' || l.type === 'mask' || l.type === 'highlight' || l.type === 'spotlight') {
       if (Math.hypot(p.x - (l.box.x + l.box.width), p.y - (l.box.y + l.box.height)) <= r) return 'br';
     }
     return null;
@@ -285,7 +296,7 @@
     if (tool === 'box') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color, stroke };
     if (tool === 'highlight') draft = { id: draft?.id ?? uid(), type: 'highlight', box: normBox(s, p), color: marker, stroke: 0 };
     if (tool === 'spotlight') draft = { id: draft?.id ?? uid(), type: 'spotlight', box: clampBox(normBox(s, p)), color: '', stroke: 0 };
-    if (tool === 'blur') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color: '#6B8AFF', stroke: 1.5 * px };
+    if (tool === 'redact') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color: '#6B8AFF', stroke: 1.5 * px };
     if (tool === 'pen' && draft?.type === 'pen') draft = { ...draft, points: [...draft.points, p] };
     if (tool === 'crop') cropDraft = clampBox(normBox(s, p));
   }
@@ -299,7 +310,7 @@
       if (g.kind === 'move' && !g.moved) return;
       // A blur is re-made from the original pixels wherever it ends up; carrying the old patch along
       // would show the real content where the blur used to be.
-      const final = now.type === 'blur' ? { ...now, box: clampBox(now.box), patch: await pixelatePatch(img!, clampBox(now.box)) } : now;
+      const final = await rehide(now);
       doc.layers = doc.layers.map((l) => (l.id === final.id ? (g.original as Layer) : l));
       replaceLayer(final);
       return;
@@ -312,9 +323,8 @@
     if (d.type === 'arrow' && Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < tiny * 2) return;
     if ((d.type === 'box' || d.type === 'highlight' || d.type === 'spotlight') && (d.box.width < tiny || d.box.height < tiny)) return;
     if (d.type === 'pen' && d.points.length < 2) return;
-    if (tool === 'blur' && d.type === 'box') {
-      const box = clampBox(d.box);
-      commit({ ...doc, layers: [...doc.layers, { id: d.id, type: 'blur', box, patch: await pixelatePatch(img!, box), color: '', stroke: 0 }] });
+    if (tool === 'redact' && d.type === 'box') {
+      commit({ ...doc, layers: [...doc.layers, await redactLayer(img!, d.box, redactStyle)] });
       return;
     }
     commit({ ...doc, layers: [...doc.layers, d] });
@@ -475,7 +485,7 @@
       const d = (e.shiftKey ? 10 : 1) * unit;
       const [dx, dy] = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key] ?? [0, 0];
       const m = moved(selected, dx!, dy!);
-      if (m.type === 'blur') return void pixelatePatch(img!, clampBox(m.box)).then((patch) => replaceLayer({ ...m, box: clampBox(m.box), patch }));
+      if (m.type === 'blur' || m.type === 'mask') return void rehide(m).then(replaceLayer);
       return replaceLayer(m);
     }
     const t = TOOLS.find((x) => x.key.toLowerCase() === k);
@@ -620,15 +630,15 @@
       {#if zoom !== 1}<div class="zoom mono">{Math.round(zoom * 100)}%</div>{/if}
       {#if gate}
         <div class="gate" role="alertdialog" aria-label="Secret visible">
-          <span><strong>This capture shows {describe(pendingSecrets)}.</strong> Blur before it leaves?</span>
+          <span><strong>This capture shows {describe(pendingSecrets)}.</strong> Hide it before it leaves?</span>
           <button class="quiet" onclick={() => (gate === 'copy' ? copy(true) : save(true))}>{gate === 'copy' ? 'Copy anyway' : 'Save anyway'}</button>
           <button
             class="primary"
             onclick={async () => {
               const then = gate;
-              await blurItems(pendingSecrets);
+              await hideItems(pendingSecrets);
               await (then === 'copy' ? copy(true) : save(true));
-            }}>Blur it</button
+            }}>Hide it</button
           >
         </div>
       {/if}
@@ -639,7 +649,13 @@
   <aside class="panel">
     <section>
       <h2>Style</h2>
-      {#if styleFor === 'spotlight'}
+      {#if styleFor === 'redact' || styleFor === 'mask' || styleFor === 'blur'}
+        <div class="sizes" role="radiogroup" aria-label="Redact as">
+          <button class:on={redactStyle === 'stars'} onclick={() => pickRedactStyle('stars')} role="radio" aria-checked={redactStyle === 'stars'}><span class="mono">****</span></button>
+          <button class:on={redactStyle === 'blur'} onclick={() => pickRedactStyle('blur')} role="radio" aria-checked={redactStyle === 'blur'}>Blur</button>
+        </div>
+        <p class="muted small hint">Also used when Prism hides secrets for you.</p>
+      {:else if styleFor === 'spotlight'}
         <p class="muted small">Drag over what matters. Everything outside your spotlights is dimmed.</p>
       {:else if styleFor === 'highlight'}
         <div class="swatches" role="radiogroup" aria-label="Marker color">
@@ -673,14 +689,14 @@
       {#if !sensitive.length}
         <p class="muted small">Nothing sensitive found when this was captured.</p>
       {:else}
-        {#if blurredCount}<p class="small ok">✓ {blurredCount} blurred</p>{/if}
+        {#if hiddenCount}<p class="small ok">✓ {hiddenCount} hidden</p>{/if}
         {#if pendingSecrets.length}
           <p class="small warn">{describe(pendingSecrets)} visible</p>
-          <button class="quiet wide" onclick={() => blurItems(pendingSecrets)}>Blur {pendingSecrets.length === 1 ? 'it' : `all ${pendingSecrets.length}`}</button>
+          <button class="quiet wide" onclick={() => hideItems(pendingSecrets)}>Hide {pendingSecrets.length === 1 ? 'it' : `all ${pendingSecrets.length}`}</button>
         {/if}
         {#if pendingPersonal.length}
           <p class="small">{describe(pendingPersonal)} found</p>
-          <button class="quiet wide" onclick={() => blurItems(pendingPersonal)}>Blur {pendingPersonal.length === 1 ? 'it' : `all ${pendingPersonal.length}`}</button>
+          <button class="quiet wide" onclick={() => hideItems(pendingPersonal)}>Hide {pendingPersonal.length === 1 ? 'it' : `all ${pendingPersonal.length}`}</button>
         {/if}
         {#if pending.length}<p class="muted small hint">Dashed outlines show what Prism found.</p>{/if}
       {/if}
@@ -954,7 +970,7 @@
   svg.tool-box,
   svg.tool-highlight,
   svg.tool-spotlight,
-  svg.tool-blur,
+  svg.tool-redact,
   svg.tool-step,
   svg.tool-pen,
   svg.tool-crop {

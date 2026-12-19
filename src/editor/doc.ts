@@ -1,4 +1,6 @@
 // Editor document: annotation layers over an untouched original (SPEC §5.3).
+
+import { maskSvg } from '@/lib/mask';
 // All coordinates are in image pixels. One renderer (`layersSvg`) draws both the screen and the export,
 // so what you see is exactly what gets copied.
 
@@ -14,7 +16,8 @@ export type Layer =
   | (Base & { type: 'step'; at: Pt; r: number })
   | (Base & { type: 'pen'; points: Pt[] })
   | (Base & { type: 'highlight'; box: Box }) // marker behind text
-  | (Base & { type: 'spotlight'; box: Box }); // everything outside all spotlights is dimmed
+  | (Base & { type: 'spotlight'; box: Box }) // everything outside all spotlights is dimmed
+  | (Base & { type: 'mask'; box: Box; bg: string; fg: string }); // redaction drawn as ****
 
 export type Doc = { layers: Layer[]; crop: Box | null };
 
@@ -61,7 +64,7 @@ const halo = (color: string) => (['#ECECF1', '#FFB020', '#3DF5B0'].includes(colo
 // Paint order: content-like layers first (blurs and markers belong to the picture), then the
 // spotlight dimming over all of that, then ink (arrows, boxes, text, steps, pen) on top, so an arrow
 // can point from the dark into the light.
-const CONTENT = new Set(['blur', 'highlight']);
+const CONTENT = new Set(['blur', 'mask', 'highlight']);
 
 export function layersSvg(layers: Layer[], size: { width: number; height: number }): string {
   const steps = stepNumbers(layers);
@@ -83,6 +86,8 @@ export function layersSvg(layers: Layer[], size: { width: number; height: number
 
 function one(l: Layer, steps: Map<string, number>): string {
   switch (l.type) {
+    case 'mask':
+      return maskSvg(l.id, l.box, l);
     case 'highlight':
       return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${l.box.height * 0.12}" fill="${l.color}" fill-opacity="0.5" style="mix-blend-mode:multiply"/>`;
     case 'arrow':
@@ -114,6 +119,7 @@ export function bounds(l: Layer): Box {
       return normBox(l.a, l.b);
     case 'box':
     case 'blur':
+    case 'mask':
     case 'highlight':
     case 'spotlight':
       return l.box;
@@ -177,6 +183,7 @@ export function moved(l: Layer, dx: number, dy: number): Layer {
       return { ...l, a: m(l.a), b: m(l.b) };
     case 'box':
     case 'blur':
+    case 'mask':
     case 'highlight':
     case 'spotlight':
       return { ...l, box: { ...l.box, x: l.box.x + dx, y: l.box.y + dy } };

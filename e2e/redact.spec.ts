@@ -56,7 +56,7 @@ async function diffIn(reader: Page, originalB64: string, box: { x: number; y: nu
 test('secrets are blurred in the copy, the original is kept, personal details are only found', async ({ page, prism }) => {
   const clip = await captureVisible(page, prism);
   expect(clip.ok, clip.detail).toBe(true);
-  expect(clip.detail).toContain('blurred');
+  expect(clip.detail).toContain('hidden');
 
   const rec = await latestRecord(prism);
   const kinds = rec.sensitive.map((s: any) => s.kind).sort();
@@ -70,6 +70,16 @@ test('secrets are blurred in the copy, the original is kept, personal details ar
   };
   expect(await diffIn(page, rec.original, await box('#key'))).toBeGreaterThan(5); // blurred in the copy
   expect(await diffIn(page, rec.original, await box('#card'))).toBeGreaterThan(5);
+  // The field's whole text area is covered, starting at its very first character.
+  const pw = await page.evaluate(() => {
+    const el = document.getElementById('pw')!;
+    const r = el.getBoundingClientRect();
+    const st = getComputedStyle(el);
+    const x = r.x + parseFloat(st.borderLeftWidth) + parseFloat(st.paddingLeft);
+    return { x, y: r.y + r.height / 2 };
+  });
+  const firstChar = rec.sensitive.find((x: any) => x.kind === 'secret' && x.box.y < pw.y * scale && x.box.y + x.box.height > pw.y * scale);
+  expect(firstChar.box.x).toBeLessThanOrEqual(pw.x * scale);
   expect(await diffIn(page, rec.original, await box('#email'))).toBe(0); // only suggested
   expect(await diffIn(page, rec.original, await box('#plain'))).toBe(0);
 });
@@ -98,12 +108,12 @@ test('editor: suggestions can be blurred, and copying with a visible secret asks
   const rec = await latestRecord(prism);
   const ed = await context.newPage();
   await ed.goto(`${ext(prism)}/editor.html#${rec.id}`);
-  await expect(ed.getByText('✓ 3 blurred')).toBeVisible();
+  await expect(ed.getByText('✓ 3 hidden')).toBeVisible();
   await expect(ed.getByText('1 email · 1 phone number found')).toBeVisible();
-  await ed.getByRole('button', { name: 'Blur all 2' }).click();
-  await expect(ed.getByText('✓ 5 blurred')).toBeVisible();
+  await ed.getByRole('button', { name: 'Hide all 2' }).click();
+  await expect(ed.getByText('✓ 5 hidden')).toBeVisible();
 
-  // "Blur all" is one undo step.
+  // "Hide all" is one undo step.
   await ed.keyboard.press('Meta+z');
   await expect(ed.getByText('1 email · 1 phone number found')).toBeVisible();
 
@@ -117,7 +127,7 @@ test('editor: suggestions can be blurred, and copying with a visible secret asks
   await ed.keyboard.press('Backspace');
   await ed.keyboard.press('Meta+c');
   await expect(ed.getByRole('alertdialog')).toContainText('This capture shows 1 secret.');
-  await ed.getByRole('alertdialog').getByRole('button', { name: 'Blur it' }).click();
+  await ed.getByRole('alertdialog').getByRole('button', { name: 'Hide it' }).click();
   await expect(ed.getByRole('alertdialog')).toHaveCount(0);
   await expect(ed.getByRole('status')).toHaveText('Copied. Paste anywhere.');
 });

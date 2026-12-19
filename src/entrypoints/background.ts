@@ -2,7 +2,7 @@ import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffs
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
 import { getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
-import { applyAutoBlur } from '@/lib/redact-apply';
+import { applyAutoRedact, getRedactStyle } from '@/lib/redact-apply';
 import { toImage, type Sensitive } from '@/lib/redact';
 import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
 
@@ -45,13 +45,13 @@ const log = (entry: Omit<SpikeEntry, 'id' | 'at'>) => addLog(entry);
 
 const openLibrary = () => browser.tabs.create({ url: browser.runtime.getURL('/library.html') });
 
-// Every capture is saved (secrets blurred as removable layers, original untouched), then read by
+// Every capture is saved (secrets hidden as removable **** layers, original untouched), then read by
 // OCR in the background so it becomes searchable. Returns what to copy.
 async function store(blob: Blob, meta: CaptureMeta, sensitive: Sensitive[] = []) {
-  const { rendered, edit, blurred } = await applyAutoBlur(blob, sensitive);
+  const { rendered, edit, hidden } = await applyAutoRedact(blob, sensitive, await getRedactStyle());
   const capture = await saveCapture(blob, meta, { edit, sensitive, rendered });
   void indexCaptures([capture.id]);
-  return { capture, rendered, blurred };
+  return { capture, rendered, hidden };
 }
 
 async function indexCaptures(ids?: string[]) {
@@ -113,8 +113,8 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return;
     }
     case 'save': {
-      const { capture, rendered, blurred } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive);
-      return { id: capture.id, dataUrl: blurred ? await blobToDataUrl(rendered) : msg.dataUrl, ms: 0, blurred } satisfies Saved;
+      const { capture, rendered, hidden } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive);
+      return { id: capture.id, dataUrl: hidden ? await blobToDataUrl(rendered) : msg.dataUrl, ms: 0, hidden } satisfies Saved;
     }
     case 'capture-visible':
       return captureVisible(tab.windowId!);
@@ -172,8 +172,8 @@ async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta, target: Scroll
   }
   const { blob, scale, m } = result;
   const sensitive = toImage(m.found, { x: 0, y: 0, width: m.clip.width, height: m.scrollHeight }, scale);
-  const { capture, rendered, blurred } = await store(blob, { ...meta, scale }, sensitive);
-  return { id: capture.id, dataUrl: await blobToDataUrl(rendered), ms: Math.round(performance.now() - t0), blurred };
+  const { capture, rendered, hidden } = await store(blob, { ...meta, scale }, sensitive);
+  return { id: capture.id, dataUrl: await blobToDataUrl(rendered), ms: Math.round(performance.now() - t0), hidden };
 }
 
 async function fullPageA(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number; m: PageMetrics }> {
