@@ -22,6 +22,11 @@
     window.close();
   }
 
+  async function addStep() {
+    window.close(); // out of the picture first
+    await browser.runtime.sendMessage({ to: 'bg', type: 'flow-step' });
+  }
+
   async function stopFlow() {
     await browser.runtime.sendMessage({ to: 'bg', type: 'flow-stop' });
     window.close();
@@ -46,7 +51,8 @@
   function onKey(e: KeyboardEvent) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
-    if (k === 'enter' || k === 's') void capture('area');
+    if (flow.active && (k === 'enter' || k === 's')) void addStep();
+    else if (k === 'enter' || k === 's') void capture('area');
     else if (k === 'v') void capture('visible');
     else if (k === 'f') void capture('full');
     else if (k === 'l') void openLibrary();
@@ -71,6 +77,19 @@
 <main>
   <header><img src="/icon/32.png" alt="" width="18" height="18" /> Prism</header>
 
+  {#if flow.active}
+  <nav aria-label="Flow">
+    <div class="recording">
+      <i></i>
+      <span><strong>{flow.name || 'Flow'}</strong> <span class="muted">· {flow.steps ? `${flow.steps} step${flow.steps === 1 ? '' : 's'}` : 'no steps yet'}</span></span>
+      <button class="stop" onclick={stopFlow}>Done</button>
+    </div>
+    <button onclick={addStep}>
+      <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg>
+      Add step{#if shortcut}<kbd>{shortcut}</kbd>{/if}
+    </button>
+  </nav>
+  {:else}
   <nav aria-label="Capture">
     <button onclick={() => capture('area')} disabled={blocked}>
       <svg viewBox="0 0 16 16"><path d="M2 5V3a1 1 0 0 1 1-1h2M11 2h2a1 1 0 0 1 1 1v2M14 11v2a1 1 0 0 1-1 1h-2M5 14H3a1 1 0 0 1-1-1v-2" /></svg>
@@ -88,20 +107,13 @@
   </nav>
 
   <nav aria-label="Flow">
-    {#if flow.active}
-      <div class="recording">
-        <i></i>
-        <span><strong>{flow.name || 'Flow'}</strong> <span class="muted">· {flow.steps} step{flow.steps === 1 ? '' : 's'}</span></span>
-        <button class="stop" onclick={stopFlow}>Stop</button>
-      </div>
-    {:else}
       <button onclick={startFlow} disabled={blocked} title="Every capture becomes the next step, with what you clicked and typed in between">
         <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="4" r="2" /><circle cx="12.5" cy="12" r="2" /><path d="M5.5 7.2 10.5 4.8M5.5 8.8l5 2.4" /></svg>
         Start a flow{#if flowKey}<kbd>{flowKey}</kbd>{/if}
       </button>
       {#if !flow.allowed && !blocked}<p class="note">Flows follow you across pages, so Prism will ask once for access to websites. It only acts while a flow is recording.</p>{/if}
-    {/if}
   </nav>
+  {/if}
 
   {#if recent.length}
     <section aria-label="Recent captures">

@@ -5,14 +5,13 @@ import { exportPng, type Doc } from '@/editor/doc';
 import { caption, type Flow, type FlowStep } from './flows';
 import { GIFEncoder, applyPalette, quantize } from 'gifenc';
 
-const mark = (s: FlowStep) => (s.outcome === 'pass' ? '✓' : s.outcome === 'fail' ? '✗' : '');
 const plain = (md: string) => md.replace(/\*\*/g, '');
 const stepText = (s: FlowStep, i: number) => caption(s.actions) || (i === 0 ? 'Start' : 'No actions recorded');
 
 export function flowMarkdown(flow: Flow): string {
   const lines = flow.steps.map((s, i) => {
-    const note = s.hint && s.outcome !== 'pass' ? ` — ${s.hint}` : '';
-    return `${i + 1}. ${mark(s) ? `${mark(s)} ` : ''}${stepText(s, i)}${note}`;
+    const note = s.hint ? `\n   Page showed: “${s.hint}”` : '';
+    return `${i + 1}. ${stepText(s, i)}${note}`;
   });
   return `## ${flow.name || 'Flow'}\n\n${lines.join('\n')}\n`;
 }
@@ -22,7 +21,7 @@ const bold = (md: string) => esc(md).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 
 export function flowHtml(flow: Flow): string {
   const items = flow.steps
-    .map((s, i) => `<li>${mark(s) ? `${mark(s)} ` : ''}${bold(stepText(s, i))}${s.hint && s.outcome !== 'pass' ? ` — <i>${esc(s.hint)}</i>` : ''}</li>`)
+    .map((s, i) => `<li>${bold(stepText(s, i))}${s.hint ? `<br><i>Page showed: “${esc(s.hint)}”</i>` : ''}</li>`)
     .join('');
   return `<h2>${esc(flow.name || 'Flow')}</h2><ol>${items}</ol>`;
 }
@@ -67,7 +66,7 @@ export async function stitchFlow(flow: Flow, captures: Map<string, Capture>): Pr
 
   const blocks = steps.map(({ s }, i) => {
     const lines = wrap(plain(stepText(s, i)));
-    if (s.hint && s.outcome !== 'pass') lines.push(`⚠ ${s.hint}`);
+    if (s.hint) lines.push(`Page showed: “${s.hint}”`);
     return lines;
   });
   const imgH = bitmaps.map((b) => Math.round(b.height * (Math.min(inner, b.width) / b.width)));
@@ -88,9 +87,7 @@ export async function stitchFlow(flow: Flow, captures: Map<string, Capture>): Pr
 
   let y = pad + 52 + 24;
   steps.forEach(({ s }, i) => {
-    // Number badge, coloured by outcome.
-    const colour = s.outcome === 'pass' ? '#00A870' : s.outcome === 'fail' ? '#D93636' : '#3F55E0';
-    ctx.fillStyle = colour;
+    ctx.fillStyle = '#3F55E0';
     ctx.beginPath();
     ctx.arc(pad + 16, y + 14, 16, 0, Math.PI * 2);
     ctx.fill();
@@ -100,7 +97,7 @@ export async function stitchFlow(flow: Flow, captures: Map<string, Capture>): Pr
     ctx.fillText(String(i + 1), pad + 16, y + 5);
     ctx.textAlign = 'left';
     blocks[i]!.forEach((line, j) => {
-      ctx.fillStyle = line.startsWith('⚠') ? '#D93636' : '#14141A';
+      ctx.fillStyle = line.startsWith('Page showed') ? '#5B5B66' : '#14141A';
       ctx.font = font(20, j === 0 ? 600 : 500);
       ctx.fillText(line, pad + 48, y + 2 + j * 28);
     });
@@ -148,12 +145,12 @@ export async function flowGif(flow: Flow, captures: Map<string, Capture>): Promi
     ctx.fillStyle = '#F6F7FB';
     ctx.fillRect(0, 0, GIF_WIDTH, height);
 
-    // Caption band: number badge coloured by outcome, then what happened, cut to one line.
+    // Caption band: step number, then what happened, cut to one line.
     ctx.fillStyle = '#FFFFFF';
     ctx.fillRect(0, 0, GIF_WIDTH, BAND);
     ctx.fillStyle = '#E4E4EA';
     ctx.fillRect(0, BAND - 1, GIF_WIDTH, 1);
-    ctx.fillStyle = s.outcome === 'pass' ? '#00A870' : s.outcome === 'fail' ? '#D93636' : '#3F55E0';
+    ctx.fillStyle = '#3F55E0';
     ctx.beginPath();
     ctx.arc(36, BAND / 2, 16, 0, Math.PI * 2);
     ctx.fill();
@@ -166,7 +163,7 @@ export async function flowGif(flow: Flow, captures: Map<string, Capture>): Promi
     ctx.fillStyle = '#14141A';
     ctx.font = font(18, 600);
     let text = plain(stepText(s, i));
-    if (s.outcome === 'fail' && s.hint) text += ` — ${s.hint}`;
+    if (s.hint) text += ` — page showed “${s.hint}”`;
     const max = GIF_WIDTH - 72 - 24;
     if (ctx.measureText(text).width > max) {
       while (text.length > 1 && ctx.measureText(`${text}…`).width > max) text = text.slice(0, -1);

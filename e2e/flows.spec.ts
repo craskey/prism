@@ -1,4 +1,4 @@
-// Flows (SPEC §7): captures become steps with what happened in between; pass/fail; pill never captured.
+// Flows (SPEC §7): one press takes a step (the visible page) with what happened in between; the pill is never captured.
 
 import { PARENT, expect, test } from './fixtures';
 import type { Page } from '@playwright/test';
@@ -6,11 +6,14 @@ import type { Page } from '@playwright/test';
 declare const chrome: any;
 const LOGIN = `${PARENT}/login.html`;
 
+// What the capture shortcut does while a flow records: a step, straight away.
 async function capture(page: Page, prism: any) {
   await page.waitForTimeout(200);
-  await prism.open(page);
   const t = Date.now();
-  await page.keyboard.press('Enter');
+  await prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    await (globalThis as any).__prismTest.takeStep(tab);
+  }, page.url());
   return prism.waitForLog('clipboard', t);
 }
 
@@ -26,7 +29,7 @@ const readFlows = (prism: any) =>
     });
   }) as Promise<any[]>;
 
-test('a login flow: steps, captions, a suggested ✗, a marked ✓, and the pill is never in a capture', async ({ page, prism }) => {
+test('a login flow: one-press steps, captions, the error on screen noted, undo, and the pill is never in a capture', async ({ page, prism }) => {
   await page.goto(LOGIN);
   await prism.sw.evaluate(async (url: string) => {
     const [tab] = await chrome.tabs.query({ url });
@@ -36,7 +39,7 @@ test('a login flow: steps, captions, a suggested ✗, a marked ✓, and the pill
 
   // Step 1: the sign-in page. The pill sits bottom-left; the capture must show the page there.
   let clip = await capture(page, prism);
-  expect(clip.detail).toContain('step 1');
+  expect(clip.detail).toBe('flow step 1');
   const img = await prism.latest();
   const scale = img.width / 1280;
   expect(await img.pixel(Math.round(40 * scale), Math.round(780 * scale))).toEqual([255, 255, 255, 255]);
@@ -47,7 +50,7 @@ test('a login flow: steps, captions, a suggested ✗, a marked ✓, and the pill
   await page.locator('#go').click();
   await expect(page.getByRole('alert')).toBeVisible();
   clip = await capture(page, prism);
-  expect(clip.detail).toContain('step 2');
+  expect(clip.detail).toContain('flow step 2');
 
   // Step 3: right password → dashboard (a real page load; the flow follows).
   await page.locator('#password').fill('correct horse');
@@ -55,9 +58,11 @@ test('a login flow: steps, captions, a suggested ✗, a marked ✓, and the pill
   await page.waitForURL('**/dashboard.html');
   await expect(page.locator('prism-flow-pill')).toHaveCount(1);
   clip = await capture(page, prism);
-  expect(clip.detail).toContain('step 3');
-  await page.waitForTimeout(300);
-  await page.keyboard.press('1'); // mark the last step passed from the thumbnail
+  expect(clip.detail).toContain('flow step 3');
+  // A step too many: undo takes it back (and its capture goes to Trash).
+  clip = await capture(page, prism);
+  expect(clip.detail).toContain('flow step 4');
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.undoStep());
 
   await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopFlow());
   await expect(page.locator('prism-flow-pill')).toHaveCount(0);
@@ -74,10 +79,9 @@ test('a login flow: steps, captions, a suggested ✗, a marked ✓, and the pill
     ['Password', true, undefined],
   ]);
   expect(s2.actions.some((a: any) => a.kind === 'click' && a.label === 'Log in')).toBe(true);
-  expect(s2.suggested).toBe('fail');
   expect(s2.hint).toBe('Wrong password. Try again.');
+  expect(s2).not.toHaveProperty('outcome');
   expect(s3.actions.some((a: any) => a.kind === 'nav' && a.url.endsWith('/dashboard.html'))).toBe(true);
-  expect(s3.outcome).toBe('pass');
 });
 
 test('stopping a flow with no steps leaves nothing behind', async ({ page, prism }) => {
@@ -92,7 +96,7 @@ test('stopping a flow with no steps leaves nothing behind', async ({ page, prism
   expect(flows.every((f: any) => f.deletedAt)).toBe(true);
 });
 
-test('stopping a flow opens its page: captions, marks, copy steps, and it lists in the Library', async ({ page, prism, context }) => {
+test('stopping a flow opens its page: captions, copy steps, tall image, and it lists in the Library', async ({ page, prism, context }) => {
   await page.goto(LOGIN);
   await prism.sw.evaluate(async (url: string) => {
     const [tab] = await chrome.tabs.query({ url });
@@ -113,18 +117,15 @@ test('stopping a flow opens its page: captions, marks, copy steps, and it lists 
   const steps = fp.locator('li.step');
   await expect(steps).toHaveCount(2);
   await expect(steps.nth(1)).toContainText('Typed into Email (hidden) · Typed into Password (hidden) · Clicked Log in');
-  await expect(steps.nth(1)).toContainText('Suggested: “Wrong password. Try again.”');
-
-  // Confirm the suggestion; the header counts it.
-  await steps.nth(1).getByRole('button', { name: 'Failed' }).click();
-  await expect(fp.getByText('✗ 1 failed')).toBeVisible();
+  await expect(steps.nth(1)).toContainText('Page showed: “Wrong password. Try again.”');
+  await expect(fp.getByRole('button', { name: 'Passed' })).toHaveCount(0);
 
   // Copy steps → Markdown for an issue.
   await fp.getByRole('button', { name: /Copy steps/ }).click();
   await expect(fp.getByRole('status')).toHaveText('Copied the steps. Paste into an issue or a doc.');
   await page.bringToFront();
   const md = await page.evaluate(() => navigator.clipboard.readText());
-  expect(md).toBe('## Sign in\n\n1. Went to **/login.html**\n2. ✗ Typed into **Email** (hidden) · Typed into **Password** (hidden) · Clicked **Log in** — Wrong password. Try again.\n');
+  expect(md).toBe('## Sign in\n\n1. Went to **/login.html**\n2. Typed into **Email** (hidden) · Typed into **Password** (hidden) · Clicked **Log in**\n   Page showed: “Wrong password. Try again.”\n');
 
   // Copy image → one tall picture of the flow.
   await fp.bringToFront();
@@ -143,7 +144,7 @@ test('stopping a flow opens its page: captions, marks, copy steps, and it lists 
   await lib.goto(`chrome-extension://${new URL(prism.sw.url()).host}/library.html`);
   await lib.getByRole('button', { name: /^Flows/ }).click();
   await expect(lib.getByRole('button', { name: 'Sign in' })).toBeVisible();
-  await expect(lib.getByText('2 steps · ✗ 1')).toBeVisible();
+  await expect(lib.getByText('2 steps', { exact: true })).toBeVisible();
 });
 
 test('GIF: one frame per step, same size, looping, saved with the flow name', async ({ page, prism, context }) => {
@@ -176,7 +177,7 @@ test('GIF: one frame per step, same size, looping, saved with the flow name', as
         sizes.push([image.displayWidth, image.displayHeight]);
         image.close();
       }
-      (globalThis as any).__gif = { filename: o.filename, header: String.fromCharCode(...bytes.slice(0, 6)), count, sizes };
+      (globalThis as any).__gif = { filename: o.filename, header: String.fromCharCode(...bytes.slice(0, 6)), count, sizes, loops: dec.tracks.selectedTrack.repetitionCount };
       return 1;
     };
   });
@@ -188,4 +189,5 @@ test('GIF: one frame per step, same size, looping, saved with the flow name', as
   expect(gif.count).toBe(2); // one frame per step
   expect(gif.sizes[0][0]).toBe(960);
   expect(gif.sizes[0]).toEqual(gif.sizes[1]); // same size, so nothing jumps
+  expect(gif.loops).toBe(Infinity); // loops forever
 });

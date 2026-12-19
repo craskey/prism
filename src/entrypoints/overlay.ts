@@ -234,7 +234,7 @@ function mount() {
       const ms = Math.round(performance.now() - t0);
       const saved = await save;
       shutter();
-      thumb(saved.dataUrl, saved.id, c.ok, saved.hidden, saved.flowStep);
+      if (!saved.flowStep) thumb(saved.dataUrl, saved.id, c.ok, saved.hidden); // in a flow the pill shows it
       const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
       void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${extra}${saved.flowStep ? ` · step ${saved.flowStep}` : ''}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
     })();
@@ -274,7 +274,7 @@ function mount() {
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;
         shutter();
-        thumb(saved.dataUrl, saved.id, c.ok, saved.hidden, saved.flowStep);
+        if (!saved.flowStep) thumb(saved.dataUrl, saved.id, c.ok, saved.hidden);
         const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
         void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `${kind}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
       } catch (e) {
@@ -327,6 +327,21 @@ function mount() {
     const t0 = performance.now();
     deliver('repeat', crop(r), inRegion(r), t0, stored ? 'last area' : 'no last area, visible', r);
     pill(true);
+  }
+
+  // A flow step (SPEC §7): the visible page, no overlay, no clipboard, no thumbnail; the pill confirms.
+  async function stepOn(dataUrl: string) {
+    unmaskPasswords();
+    const bmp = await createImageBitmap(base64ToBlob(dataUrl));
+    scale = bmp.width / innerWidth;
+    bmp.close();
+    found = Promise.resolve(scanDocument(host, viewport()));
+    const t0 = performance.now();
+    const m = meta('visible', scale, viewport());
+    const sensitive = await inRegion(viewport());
+    pill(true);
+    const saved = await send<Saved>({ to: 'bg', type: 'save', dataUrl, meta: m, sensitive });
+    void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: true, ms: Math.round(performance.now() - t0), detail: `flow step ${saved.flowStep ?? '?'}${saved.hidden ? ` · ${saved.hidden} hidden` : ''}`, url: location.href } });
   }
 
   function shutter() {
@@ -585,13 +600,6 @@ function mount() {
       if (open || !latest || typing() || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const k = e.key.toLowerCase();
       if (k === 'e') void send({ to: 'bg', type: 'open-capture', id: latest.dataset.id! });
-      else if ((k === '1' || k === '2') && latest.dataset.step) {
-        // Mark this flow step passed or failed; the thumbnail stays so you can see it took.
-        latest.querySelector<HTMLButtonElement>(`[data-t="${k === '1' ? 'pass' : 'fail'}"]`)?.click();
-        e.preventDefault();
-        e.stopImmediatePropagation();
-        return;
-      }
       else if (k === 'l') void send({ to: 'bg', type: 'open-library' });
       else if (e.key === 'Escape') [...thumbs.children].forEach(dismiss);
       else return;
@@ -610,13 +618,12 @@ function mount() {
     setTimeout(() => el.remove(), 130);
   }
 
-  function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0, step?: number) {
+  function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0) {
     while (thumbs.children.length >= MAX_THUMBS) thumbs.firstElementChild!.remove();
     const el = document.createElement('div');
     el.className = 'thumb';
     el.innerHTML = `<canvas></canvas>
-<p class="status${copied ? '' : ' fail'}">${step ? `<span class="step">Step ${step}</span> ` : ''}<b>${copied ? (hidden || step ? 'Copied.' : 'Copied. Paste anywhere.') : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
-${step ? '<div class="marks"><button data-t="pass">✓ Passed <kbd>1</kbd></button><button data-t="fail">✗ Failed <kbd>2</kbd></button></div>' : ''}
+<p class="status${copied ? '' : ' fail'}"><b>${copied ? (hidden ? 'Copied.' : 'Copied. Paste anywhere.') : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
 <div class="actions">
   <button data-t="copy">Copy</button><button data-t="edit">Edit <kbd>E</kbd></button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>
@@ -659,14 +666,6 @@ ${step ? '<div class="marks"><button data-t="pass">✓ Passed <kbd>1</kbd></butt
         status.innerHTML = '<b>Environment copied.</b>';
       }
       if (t === 'library') void send({ to: 'bg', type: 'open-library' });
-      if (t === 'pass' || t === 'fail') {
-        void send({ to: 'bg', type: 'flow-mark', outcome: t });
-        // Same mark again clears it (as in the pill).
-        const btn = el.querySelector(`[data-t="${t}"]`)!;
-        const on = !btn.classList.contains('on');
-        el.querySelectorAll('.marks button').forEach((b) => b.classList.remove('on'));
-        btn.classList.toggle('on', on);
-      }
       if (t === 'text') {
         // Reads the text now if background OCR hasn't reached this capture yet.
         status.innerHTML = '<b>Reading text…</b>';
@@ -683,7 +682,6 @@ ${step ? '<div class="marks"><button data-t="pass">✓ Passed <kbd>1</kbd></butt
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', () => (timer = setTimeout(() => dismiss(el), THUMB_MS)));
     el.dataset.id = id;
-    if (step) el.dataset.step = String(step);
     thumbs.append(el);
   }
 
@@ -787,6 +785,9 @@ ${step ? '<div class="marks"><button data-t="pass">✓ Passed <kbd>1</kbd></butt
         return true;
       case 'repeat':
         repeatOn(msg.snapshot).then(() => sendResponse(true));
+        return true;
+      case 'step':
+        stepOn(msg.snapshot).then(() => sendResponse(true));
         return true;
       case 'prepare-capture':
         // Prism must never appear in its own captures, and shown passwords never in anyone's.

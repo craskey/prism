@@ -11,16 +11,12 @@ export type FlowAction =
   | { kind: 'submit'; label: string }
   | { kind: 'nav'; url: string; title?: string };
 
-export type Outcome = 'pass' | 'fail';
-
 export type FlowStep = {
   captureId: string;
   actions: FlowAction[]; // what happened since the previous step
   url: string;
   at: number;
-  outcome?: Outcome;
-  suggested?: Outcome; // L1: Prism's guess (e.g. an error message was visible); you confirm
-  hint?: string; // why it guessed
+  hint?: string; // an error message that was on screen (role="alert" etc.), stated as a fact
 };
 
 export type Flow = {

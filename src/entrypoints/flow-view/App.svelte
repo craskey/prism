@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
   import { getCapture, type Capture } from '@/lib/captures';
-  import { caption, getFlow, putFlow, type Flow, type Outcome } from '@/lib/flows';
+  import { caption, getFlow, putFlow, type Flow } from '@/lib/flows';
   import { flowGif, flowHtml, flowMarkdown, renderStep, stitchFlow } from '@/lib/flow-export';
   import { fileName } from '@/lib/captures';
   import { saveImage } from '@/lib/download';
@@ -16,8 +16,6 @@
   let renaming = $state(false);
   let nameDraft = $state('');
 
-  const passed = $derived(flow?.steps.filter((s) => s.outcome === 'pass').length ?? 0);
-  const failed = $derived(flow?.steps.filter((s) => s.outcome === 'fail').length ?? 0);
   const site = $derived.by(() => {
     try {
       return flow?.startUrl ? new URL(flow.startUrl).host : '';
@@ -35,10 +33,6 @@
     flow = next;
     await putFlow($state.snapshot(next) as Flow);
   }
-
-  // Same mark again clears it, as in the pill.
-  const mark = (i: number, o: Outcome) =>
-    save({ ...flow!, steps: flow!.steps.map((s, j) => (j === i ? { ...s, outcome: s.outcome === o ? undefined : o } : s)) });
 
   const removeStep = (i: number) => save({ ...flow!, steps: flow!.steps.filter((_, j) => j !== i) });
 
@@ -155,8 +149,6 @@
           {/if}
           <span class="muted">
             {flow.steps.length} step{flow.steps.length === 1 ? '' : 's'}{site ? ` · ${site}` : ''} · {new Date(flow.createdAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-            {#if passed}<span class="pass">· ✓ {passed} passed</span>{/if}
-            {#if failed}<span class="fail">· ✗ {failed} failed</span>{/if}
           </span>
         </div>
       {/if}
@@ -180,20 +172,14 @@
       <ol class="steps">
         {#each flow.steps as s, i (s.captureId)}
           {@const c = captures.get(s.captureId)}
-          <li class="step" class:pass={s.outcome === 'pass'} class:fail={s.outcome === 'fail'} style="--i:{Math.min(i, 8)}">
+          <li class="step" style="--i:{Math.min(i, 8)}">
             <div class="head">
               <span class="n">{i + 1}</span>
               <div class="caption">
                 <p>{@html bold(caption(s.actions) || (i === 0 ? 'Start' : 'No actions recorded'))}</p>
-                {#if s.hint && s.outcome !== 'pass'}
-                  <p class="hint" class:suggested={!s.outcome}>
-                    {s.outcome === 'fail' ? '✗' : '✗ Suggested:'} “{s.hint}”
-                  </p>
-                {/if}
+                {#if s.hint}<p class="hint">Page showed: “{s.hint}”</p>{/if}
               </div>
-              <div class="marks" role="group" aria-label="Step {i + 1} outcome">
-                <button class:on={s.outcome === 'pass'} class="ok" onclick={() => mark(i, 'pass')} aria-pressed={s.outcome === 'pass'} aria-label="Passed" title="Passed">✓</button>
-                <button class:on={s.outcome === 'fail'} class="no" onclick={() => mark(i, 'fail')} aria-pressed={s.outcome === 'fail'} aria-label="Failed" title="Failed">✗</button>
+              <div class="marks">
                 <button class="more" onclick={() => removeStep(i)} title="Remove this step (the capture stays in your Library)" aria-label="Remove step">⌫</button>
               </div>
             </div>
@@ -251,12 +237,6 @@
   .muted {
     color: var(--muted);
     font-size: 12px;
-  }
-  .pass {
-    color: var(--pass);
-  }
-  .fail {
-    color: var(--fail);
   }
   .actions {
     display: flex;
@@ -375,14 +355,6 @@
     background: var(--signal);
     color: var(--on-signal);
   }
-  .step.pass .n {
-    background: var(--pass);
-    color: #0e0e12;
-  }
-  .step.fail .n {
-    background: var(--fail);
-    color: #fff;
-  }
   .caption {
     flex: 1;
     min-width: 0;
@@ -395,12 +367,8 @@
     font-weight: 600;
   }
   .hint {
-    color: var(--fail);
+    color: var(--muted);
     font-size: 13px;
-  }
-  .hint.suggested {
-    opacity: 0.85;
-    font-style: italic;
   }
   .marks {
     display: flex;
@@ -413,14 +381,6 @@
   }
   .marks button:hover {
     background: var(--line);
-  }
-  .marks button.ok.on {
-    background: color-mix(in srgb, var(--pass) 20%, transparent);
-    color: var(--pass);
-  }
-  .marks button.no.on {
-    background: color-mix(in srgb, var(--fail) 20%, transparent);
-    color: var(--fail);
   }
   .marks button.more {
     color: var(--muted);

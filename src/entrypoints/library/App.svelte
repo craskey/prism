@@ -573,13 +573,11 @@
         <div class="list">
           <div class="grid flows">
             {#each flows as f, i (f.id)}
-              {@const ok = f.steps.filter((s) => s.outcome === 'pass').length}
-              {@const bad = f.steps.filter((s) => s.outcome === 'fail').length}
               <div class="card flow" style="--i:{Math.min(i, 10)}" role="button" tabindex="0" onclick={() => openFlow(f)} onkeydown={(e) => e.key === 'Enter' && openFlow(f)} aria-label={f.name}>
                 <div class="strip">
                   {#each f.steps.slice(0, 3) as s (s.captureId)}
                     {@const c = captureById.get(s.captureId)}
-                    <div class="frame" class:pass={s.outcome === 'pass'} class:fail={s.outcome === 'fail'}>
+                    <div class="frame">
                       {#if c}<img src={thumbUrl(c)} alt="" loading="lazy" />{/if}
                     </div>
                   {/each}
@@ -591,7 +589,7 @@
                 <div class="meta">
                   <strong>{f.name || 'Flow'}</strong>
                   <span class="muted">
-                    <span class="name">{f.steps.length} step{f.steps.length === 1 ? '' : 's'}{ok ? ` · ✓ ${ok}` : ''}{bad ? ` · ✗ ${bad}` : ''}</span>
+                    <span class="name">{f.steps.length} step{f.steps.length === 1 ? '' : 's'}</span>
                     <span class="age">{age(f.createdAt)}</span>
                   </span>
                 </div>
@@ -1130,13 +1128,6 @@
     border-radius: 6px;
     overflow: hidden;
     background: var(--surface);
-    border-bottom: 3px solid transparent;
-  }
-  .strip .frame.pass {
-    border-bottom-color: var(--pass);
-  }
-  .strip .frame.fail {
-    border-bottom-color: var(--fail);
   }
   .strip .frame img {
     width: 100%;

@@ -2,7 +2,7 @@
 
 import type { CaptureMeta } from './captures';
 import type { Sensitive, SensitiveKind } from './redact';
-import type { FlowAction, Outcome } from './flows';
+import type { FlowAction } from './flows';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -39,7 +39,8 @@ export type ToBackground =
   | { to: 'bg'; type: 'flow-event'; action: FlowAction }
   | { to: 'bg'; type: 'flow-start' }
   | { to: 'bg'; type: 'flow-stop' }
-  | { to: 'bg'; type: 'flow-mark'; outcome: Outcome }
+  | { to: 'bg'; type: 'flow-step' } // the pill's + Step
+  | { to: 'bg'; type: 'flow-undo' } // take the last step back
   | { to: 'bg'; type: 'flow-status' }
   | { to: 'bg'; type: 'open-flow'; id: string }
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
@@ -52,6 +53,7 @@ export type ToOverlay =
   // `then`: capture right away instead of waiting for a selection (from the toolbar menu).
   | { type: 'open'; snapshot: string; t0: number; then?: 'visible' | 'full' }
   | { type: 'repeat'; snapshot: string }
+  | { type: 'step'; snapshot: string } // a flow step: the visible page, saved quietly
   | { type: 'prepare-capture' }
   | { type: 'fp-prepare'; target: ScrollTarget }
   | { type: 'fp-scroll'; y: number; index: number }

@@ -22,7 +22,7 @@ export type CaptureMeta = {
   scale: number;
   // First heading inside the captured region, read from the page: the default name.
   heading?: string;
-  // A visible error message at capture time (role="alert" etc.): a flow step's suggested ✗.
+  // A visible error message at capture time (role="alert" etc.): noted on a flow step.
   alert?: string;
 };
 

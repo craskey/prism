@@ -16,8 +16,7 @@ let lastCaptureAt = 0;
 export default defineBackground(() => {
   browser.commands.onCommand.addListener((command, tab) => {
     if (!tab?.id) return;
-    if (command === 'open-overlay') openOverlay(tab, Date.now());
-    if (command === 'repeat-capture') repeatLastArea(tab);
+    if (command === 'open-overlay' || command === 'repeat-capture') void captureOrStep(tab, command);
     if (command === 'toggle-flow') void toggleFlow(tab);
   });
   // A flow belongs to its tab; closing the tab ends it.
@@ -37,7 +36,7 @@ export default defineBackground(() => {
 
   // Automated test build only: lets the harness do what the shortcut would (no human to press it).
   if (import.meta.env.MODE === 'test') {
-    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow } });
+    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep } });
   }
 
   browser.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -86,13 +85,44 @@ async function flowState() {
   const s = await flowSession();
   const f = s && (await getFlow(s.flowId));
   if (!f) return { active: false as const };
-  return { active: true as const, name: f.name, steps: f.steps.length, last: f.steps.at(-1)?.outcome ?? null, flowId: f.id };
+  // The capture shortcut as you've set it, so the pill's + Step shows the right key.
+  const key = (await browser.commands.getAll()).find((c) => c.name === 'open-overlay')?.shortcut ?? '';
+  return { active: true as const, name: f.name, steps: f.steps.length, flowId: f.id, key };
 }
 
-async function broadcastFlow() {
+// `added` lets the pill show the step it just took (its thumbnail), in place of a capture thumbnail.
+async function broadcastFlow(added?: { n: number; thumb: string }) {
   const s = await flowSession();
-  if (s) await browser.tabs.sendMessage(s.tabId, { type: 'flow-state', ...(await flowState()) }, { frameId: 0 }).catch(() => {});
+  if (s) await browser.tabs.sendMessage(s.tabId, { type: 'flow-state', ...(await flowState()), added }, { frameId: 0 }).catch(() => {});
 }
+
+// While a flow records in this tab, the capture shortcut takes a step: one press, the visible page.
+async function captureOrStep(tab: Browser.tabs.Tab, command: string) {
+  if ((await flowSession())?.tabId === tab.id) return takeStep(tab);
+  if (command === 'open-overlay') return openOverlay(tab, Date.now());
+  return repeatLastArea(tab);
+}
+
+async function takeStep(tab: Browser.tabs.Tab) {
+  try {
+    await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/overlay.js'] });
+    await prepareTab(tab.id!);
+    const snapshot = await captureVisible(tab.windowId!);
+    await sendToTab(tab.id!, { type: 'step', snapshot });
+  } catch (e) {
+    await log({ spike: 'clipboard', ok: false, detail: `Flow step failed: ${String(e)}`, url: tab.url });
+  }
+}
+
+// Undo the last step: it leaves the flow and its capture goes to Trash.
+const undoStep = () =>
+  changeSession(async (s) => {
+    if (!s) return;
+    let id: string | undefined;
+    await updateFlow(s.flowId, (f) => ((id = f.steps.at(-1)?.captureId), { ...f, steps: f.steps.slice(0, -1) }));
+    if (id) await trashCapture(id);
+    await broadcastFlow();
+  });
 
 async function startFlow(tab: Browser.tabs.Tab): Promise<{ ok: boolean; needsPermission?: boolean }> {
   return changeSession(async (cur) => (cur ? { ok: true } : beginFlow(tab)));
@@ -131,7 +161,7 @@ async function toggleFlow(tab: Browser.tabs.Tab) {
   if (r.needsPermission) await browser.action.openPopup().catch(() => {});
 }
 
-// Inside the session queue, so a ✓/✗ or another step can't interleave with this one.
+// Inside the session queue, so an undo or another step can't interleave with this one.
 const addFlowStep = (captureId: string, meta: CaptureMeta) => changeSession((s) => (s ? appendStep(s, captureId, meta) : Promise.resolve(undefined)));
 
 async function appendStep(s: FlowSession, captureId: string, meta: CaptureMeta): Promise<number> {
@@ -139,12 +169,12 @@ async function appendStep(s: FlowSession, captureId: string, meta: CaptureMeta):
   let n = 0;
   const capture = await getCapture(captureId);
   await updateFlow(s.flowId, (f) => {
-    const steps = [...f.steps, { captureId, actions: s.pending, url: meta.url, at: Date.now(), ...(meta.alert && { suggested: 'fail' as const, hint: meta.alert }) }];
+    const steps = [...f.steps, { captureId, actions: s.pending, url: meta.url, at: Date.now(), ...(meta.alert && { hint: meta.alert }) }];
     n = steps.length;
     return { ...f, steps, name: f.name || (capture ? displayTitle(capture) : 'Flow') };
   });
   if (capture) await setCaptureFlow(captureId, s.flowId);
-  await broadcastFlow();
+  await broadcastFlow(capture?.thumb ? { n, thumb: await blobToDataUrl(capture.thumb) } : undefined);
   return n;
 }
 
@@ -238,13 +268,15 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     }
     case 'flow-stop':
       return stopFlow();
-    case 'flow-mark':
-      return changeSession(async (s) => {
-        if (!s) return;
-        // Pressing the same mark again clears it.
-        await updateFlow(s.flowId, (f) => ({ ...f, steps: f.steps.map((st, i) => (i === f.steps.length - 1 ? { ...st, outcome: st.outcome === msg.outcome ? undefined : msg.outcome } : st)) }));
-        await broadcastFlow();
-      });
+    case 'flow-step': {
+      // From the pill (its tab) or the toolbar menu (no tab: the flow's own tab).
+      const s = await flowSession();
+      if (!s || (sender.tab && sender.tab.id !== s.tabId)) return;
+      await takeStep(sender.tab ?? (await browser.tabs.get(s.tabId)));
+      return;
+    }
+    case 'flow-undo':
+      return undoStep();
     case 'open-flow':
       return openFlow(msg.id);
     case 'flow-status':

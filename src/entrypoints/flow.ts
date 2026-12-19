@@ -14,7 +14,7 @@ declare global {
   }
 }
 
-type State = { active: boolean; name?: string; steps?: number; last?: 'pass' | 'fail' | null };
+type State = { active: boolean; name?: string; steps?: number; key?: string; added?: { n: number; thumb: string } };
 
 export default defineUnlistedScript(() => {
   if (window.top !== window || window.__prismFlow) return;
@@ -174,8 +174,13 @@ button {
 button:hover:not(:disabled) { background: #1F1F27; }
 button:disabled { opacity: .35; cursor: default; }
 button:focus-visible { outline: 2px solid #6B8AFF; outline-offset: 1px; }
-button.pass.on { background: rgba(61,245,176,.16); color: #3DF5B0; }
-button.fail.on { background: rgba(255,107,107,.16); color: #FF6B6B; }
+button.step { background: #6B8AFF; color: #0E0E12; font-weight: 600; }
+button.step:hover:not(:disabled) { background: #8AA2FF; }
+button.step kbd { color: inherit; border-color: rgba(14,14,18,.35); }
+.added { display: flex; align-items: center; gap: 8px; margin-right: 6px; animation: in 120ms cubic-bezier(.2,.8,.2,1); }
+.added[hidden] { display: none; }
+.added img { width: 44px; height: 28px; object-fit: cover; object-position: top; border-radius: 4px; border: 1px solid #26262E; }
+.added button { padding: 0 8px; color: #8B8B97; }
 kbd { font: 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: #8B8B97; padding: 1px 4px; border: 1px solid #26262E; border-radius: 4px; }
 .sep { width: 1px; height: 16px; background: #26262E; margin: 0 2px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
@@ -187,28 +192,35 @@ function mountPill(initial: State) {
   root.innerHTML = `<style>${PILL_CSS}</style>
 <div class="pill" role="status" aria-label="Prism flow recording">
   <i class="dot"></i><span class="label"></span>
-  <button class="pass" title="Last step passed (1)" aria-label="Mark last step passed">✓</button>
-  <button class="fail" title="Last step failed (2)" aria-label="Mark last step failed">✗</button>
+  <span class="added" hidden><img alt=""><button class="undo" title="Take this step back">Undo</button></span>
+  <button class="step" title="Add the page as it is now as the next step">+ Step <kbd></kbd></button>
   <span class="sep"></span>
-  <button class="stop" title="Stop the flow (Alt+Shift+F)">Stop</button>
+  <button class="stop" title="Finish and see the flow (Alt+Shift+F)">Done</button>
 </div>`;
   document.documentElement.append(host);
   const $ = (s: string) => root.querySelector(s) as HTMLElement;
   const label = $('.label');
-  const pass = $('.pass') as HTMLButtonElement;
-  const fail = $('.fail') as HTMLButtonElement;
+  const added = $('.added');
+  const key = $('.step kbd');
+  let addedTimer: ReturnType<typeof setTimeout> | undefined;
 
   const update = (s: State) => {
     const n = s.steps ?? 0;
-    label.innerHTML = `<b>${escape(s.name || 'Flow')}</b> <span class="muted">· ${n === 0 ? 'capture to add a step' : `${n} step${n === 1 ? '' : 's'}`}</span>`;
-    pass.disabled = fail.disabled = n === 0;
-    pass.classList.toggle('on', s.last === 'pass');
-    fail.classList.toggle('on', s.last === 'fail');
+    label.innerHTML = `<b>${escape(s.name || 'Flow')}</b> <span class="muted">· ${n === 0 ? 'no steps yet' : `${n} step${n === 1 ? '' : 's'}`}</span>`;
+    key.textContent = s.key ?? '';
+    key.hidden = !s.key;
+    // The step just taken, briefly, with a way to take it back.
+    clearTimeout(addedTimer);
+    if (s.added) {
+      (added.querySelector('img') as HTMLImageElement).src = s.added.thumb;
+      added.hidden = false;
+      addedTimer = setTimeout(() => (added.hidden = true), 4000);
+    } else added.hidden = true;
   };
   update(initial);
 
-  pass.onclick = () => void send({ type: 'flow-mark', outcome: 'pass' });
-  fail.onclick = () => void send({ type: 'flow-mark', outcome: 'fail' });
+  $('.step').onclick = () => void send({ type: 'flow-step' });
+  $('.undo').onclick = () => void send({ type: 'flow-undo' });
   $('.stop').onclick = () => void send({ type: 'flow-stop' });
   return { update, remove: () => host.remove() };
 }
