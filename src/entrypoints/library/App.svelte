@@ -22,7 +22,10 @@
   import { saveImage } from '@/lib/download';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
-  type View = { kind: 'all' } | { kind: 'shots' } | { kind: 'flows' } | { kind: 'site'; domain: string } | { kind: 'trash' };
+  // Where (the rail: all sites, one site, Trash) and what (the tabs: all, screenshots, flows) combine.
+  type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
+  type Show = 'all' | 'shots' | 'flows';
+  const SHOW: Record<Show, string> = { all: 'All', shots: 'Screenshots', flows: 'Flows' };
 
   let captures = $state<Capture[]>([]);
   let loaded = $state(false);
@@ -66,8 +69,9 @@
       return true;
     });
   }
-  const cards = $derived(fold(live));
-  const shotCount = $derived(cards.filter((c) => !flowOf(c)).length);
+  let show = $state<Show>('all');
+  const ofKind = (list: Capture[]) => (show === 'all' ? list : list.filter((c) => (show === 'flows') === !!flowOf(c)));
+  const cards = $derived(fold(ofKind(live)));
   const trash = $derived(captures.filter((c) => c.deletedAt));
   const reading = $derived(live.filter((c) => !c.ocrLines).length);
 
@@ -94,18 +98,15 @@
 
   const shown = $derived.by(() => {
     const v = view;
-    let list =
-      v.kind === 'trash' ? trash
-      : v.kind === 'site' ? live.filter((c) => c.domain === v.domain)
-      : v.kind === 'shots' ? live.filter((c) => !flowOf(c))
-      : v.kind === 'flows' ? live.filter((c) => flowOf(c))
-      : live;
+    if (v.kind === 'trash') return trash;
+    let list = ofKind(v.kind === 'site' ? live.filter((c) => c.domain === v.domain) : live);
     const q = query.trim();
     if (q) {
+      // Search results are in order of best match.
       const ranked = new Map(search.search(q).map((r, i) => [r.id as string, i]));
       list = list.filter((c) => ranked.has(c.id)).sort((a, b) => ranked.get(a.id)! - ranked.get(b.id)!);
-    }
-    return v.kind === 'trash' ? list : fold(list);
+    } else if (order === 'oldest') list = [...list].reverse();
+    return fold(list);
   });
 
   // Switching views or searching starts the selection over. Done here, synchronously, so a quick
@@ -117,11 +118,23 @@
 
   // ── grouping: by date (Today, Yesterday…) or by site; remembered ───────────
 
-  let groupBy = $state<'date' | 'site'>('date');
-  void getPrefs().then((p) => (groupBy = p.libraryGroup));
-  function setGroupBy(g: 'date' | 'site') {
+  type Group = 'date' | 'site' | 'none';
+  type Order = 'newest' | 'oldest';
+  let groupBy = $state<Group>('date');
+  let order = $state<Order>('newest');
+  let viewMenu = $state(false);
+  void getPrefs().then((p) => ((groupBy = p.libraryGroup), (order = p.libraryOrder)));
+  function setGroupBy(g: Group) {
     groupBy = g;
     void setPrefs({ libraryGroup: g });
+  }
+  function setOrder(o: Order) {
+    order = o;
+    void setPrefs({ libraryOrder: o });
+  }
+  function setShow(s: Show) {
+    show = s;
+    selectedId = null;
   }
 
   const DAY = 86_400_000;
@@ -136,9 +149,9 @@
   }
 
   // Search results keep their ranking and Trash its order, so neither is grouped. A site view
-  // is already one site, so it groups by date.
+  // is already one site, so "by site" groups it by date.
   const grouped = $derived.by(() => {
-    if (query.trim() || view.kind === 'trash') return [{ label: '', items: shown }];
+    if (query.trim() || view.kind === 'trash' || groupBy === 'none') return [{ label: '', items: shown }];
     const by = view.kind === 'site' ? 'date' : groupBy;
     const groups = new Map<string, Capture[]>();
     for (const c of shown) {
@@ -498,7 +511,8 @@
 </script>
 
 <svelte:window
-  onkeydown={onKey}
+  onpointerdown={(e) => viewMenu && !(e.target as Element).closest('.view-menu') && (viewMenu = false)}
+  onkeydown={(e) => (viewMenu && e.key === 'Escape' ? (viewMenu = false) : onKey(e))}
   onpaste={onPaste}
   ondragover={(e) => {
     if (e.dataTransfer?.types.includes('Files')) {
@@ -519,20 +533,12 @@
   <aside class="rail">
     <div class="brand"><img src="/icon/32.png" alt="" width="20" height="20" /> Prism</div>
     <nav aria-label="Library">
+      <!-- Where it was taken. Counts follow the tab (All / Screenshots / Flows). -->
       <button class:on={view.kind === 'all'} onclick={() => setView({ kind: 'all' })}>
-        <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
-        All captures <span class="count">{cards.length}</span>
-      </button>
-      <button class:on={view.kind === 'shots'} onclick={() => setView({ kind: 'shots' })}>
-        <svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="1.5" /><circle cx="5.5" cy="6.5" r="1.2" /><path d="m2 12 4-3.5 3 2.5 2-1.5 3.5 2.5" /></svg>
-        Shots <span class="count">{shotCount}</span>
-      </button>
-      <button class:on={view.kind === 'flows'} onclick={() => setView({ kind: 'flows' })}>
-        <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="4" r="2" /><circle cx="12.5" cy="12" r="2" /><path d="M5.5 7.2 10.5 4.8M5.5 8.8l5 2.4" /></svg>
-        Flows <span class="count">{flows.length}</span>
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c1.9 2 2.8 4 2.8 6.2S9.9 12.2 8 14.2C6.1 12.2 5.2 10.2 5.2 8S6.1 3.8 8 1.8z" /></svg>
+        All sites <span class="count">{cards.length}</span>
       </button>
       {#if sites.length}
-        <h2>Sites</h2>
         {#each sites as s (s.domain)}
           <button class:on={view.kind === 'site' && view.domain === s.domain} onclick={() => setView({ kind: 'site', domain: s.domain })} title={s.domain}>
             <img class="fav" src={favicon(s.url)} alt="" width="16" height="16" />
@@ -590,24 +596,49 @@
     <header>
       <label class="search">
         <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
-        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
+        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search screenshots and flows…" aria-label="Search screenshots and flows" />
         <kbd>/</kbd>
       </label>
-      {#if view.kind === 'all' && !query.trim()}
-        <div class="group-by" role="radiogroup" aria-label="Group by">
-          <span class="muted">Group by</span>
-          <button class:on={groupBy === 'date'} onclick={() => setGroupBy('date')} role="radio" aria-checked={groupBy === 'date'}>Date</button>
-          <button class:on={groupBy === 'site'} onclick={() => setGroupBy('site')} role="radio" aria-checked={groupBy === 'site'}>Site</button>
+      {#if view.kind !== 'trash'}
+        <!-- What kind of thing. -->
+        <div class="seg" role="radiogroup" aria-label="Show">
+          {#each Object.entries(SHOW) as [k, label] (k)}
+            <button class:on={show === k} onclick={() => setShow(k as Show)} role="radio" aria-checked={show === k}>{label}</button>
+          {/each}
+        </div>
+        <!-- How it's arranged. -->
+        <div class="view-menu">
+          <button class="quiet" onclick={() => (viewMenu = !viewMenu)} aria-expanded={viewMenu} aria-haspopup="true">
+            View <svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4" /></svg>
+          </button>
+          {#if viewMenu}
+            <div class="menu" role="menu" transition:fly={{ y: -4, duration: 120 }}>
+              <p>Group by</p>
+              {#each [['date', 'Date'], ['site', 'Site'], ['none', 'None']] as [g, label] (g)}
+                <button role="menuitemradio" aria-checked={groupBy === g} onclick={() => setGroupBy(g as Group)}><i class:on={groupBy === g}></i>{label}</button>
+              {/each}
+              <p>Order</p>
+              {#each [['newest', 'Newest first'], ['oldest', 'Oldest first']] as [o, label] (o)}
+                <button role="menuitemradio" aria-checked={order === o} onclick={() => setOrder(o as Order)}><i class:on={order === o}></i>{label}</button>
+              {/each}
+            </div>
+          {/if}
         </div>
       {/if}
       <div class="status">
-        {#if reading}<span class="muted reading"><i></i>Reading text in {reading} capture{reading === 1 ? '' : 's'}…</span>{/if}
+        {#if reading}<span class="muted reading"><i></i>Reading text in {reading} screenshot{reading === 1 ? '' : 's'}…</span>{/if}
         {#if view.kind === 'trash' && trash.length}
           <button class="quiet" onclick={emptyTrash}>{confirmDeleteId === 'all' ? 'Click again to empty' : 'Empty Trash'}</button>
         {/if}
       </div>
     </header>
 
+    {#if view.kind !== 'trash' && (view.kind === 'site' || show !== 'all')}
+      <p class="summary">
+        <span>{[view.kind === 'site' ? view.domain : '', show !== 'all' ? SHOW[show] : ''].filter(Boolean).join(' · ')} · {shown.length}</span>
+        <button onclick={() => (setView({ kind: 'all' }), setShow('all'))} aria-label="Show everything" title="Show everything">×</button>
+      </p>
+    {/if}
     {#if view.kind === 'trash'}
       <p class="note muted">Captures in Trash are deleted forever after {TRASH_DAYS} days. <kbd>R</kbd> restores · <kbd>⌫</kbd> twice deletes now.</p>
     {/if}
@@ -618,12 +649,14 @@
       <div class="empty">
         {#if query}
           <p><strong>Nothing matches “{query}”.</strong></p>
-          <p class="muted">Search looks at titles, sites and the text inside your captures.</p>
+          <p class="muted">Search looks at titles, flow names, sites and the text inside your screenshots.</p>
         {:else if view.kind === 'trash'}
           <p><strong>Trash is empty.</strong></p>
-        {:else if view.kind === 'flows'}
+        {:else if show === 'flows'}
           <p><strong>No flows yet.</strong></p>
           <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Each <strong>+ Step</strong> adds the page as it is.</p>
+        {:else if show === 'shots' && live.length}
+          <p><strong>No screenshots here.</strong></p>
         {:else}
           <p><strong>No captures yet.</strong></p>
           <p class="muted">Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> on any page, or paste an image here (<kbd>⌘V</kbd>).</p>
@@ -858,12 +891,6 @@
     gap: 2px;
     flex: 1;
   }
-  nav h2 {
-    margin: 16px 8px 6px;
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--muted);
-  }
   nav button {
     height: 32px;
     padding: 0 8px;
@@ -1002,6 +1029,75 @@
     margin: 12px 24px 0;
     font-size: 12px;
   }
+  /* What you're looking at when narrowed down, with a way back to everything. */
+  .summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 12px 24px 0;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .summary button {
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    color: var(--muted);
+    font-size: 15px;
+  }
+  .summary button:hover {
+    background: var(--surface-2);
+    color: var(--text);
+  }
+  .view-menu {
+    position: relative;
+  }
+  .view-menu > button svg {
+    width: 12px;
+    height: 12px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+  }
+  .view-menu .menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 10;
+    min-width: 180px;
+    padding: 6px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+  }
+  .view-menu .menu p {
+    margin: 6px 8px 4px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .view-menu .menu button {
+    display: flex;
+    width: 100%;
+    justify-content: flex-start;
+    gap: 8px;
+    height: 30px;
+    padding: 0 8px;
+    border-radius: 6px;
+    box-sizing: border-box;
+  }
+  .view-menu .menu button:hover {
+    background: var(--surface-2);
+  }
+  .view-menu .menu i {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--muted);
+  }
+  .view-menu .menu i.on {
+    box-shadow: inset 0 0 0 4px var(--signal);
+  }
   .empty {
     margin: auto;
     text-align: center;
@@ -1041,7 +1137,7 @@
     padding-top: 8px;
     align-content: start;
   }
-  .group-by {
+  .seg {
     display: flex;
     align-items: center;
     gap: 2px;
@@ -1050,15 +1146,12 @@
     background: var(--surface-2);
     font-size: 12px;
   }
-  .group-by > span {
-    padding: 0 8px 0 6px;
-  }
-  .group-by button {
+  .seg button {
     height: 26px;
     padding: 0 10px;
     border-radius: 6px;
   }
-  .group-by button.on {
+  .seg button.on {
     background: var(--raised);
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
   }
@@ -1361,7 +1454,6 @@
     nav {
       flex-direction: row;
     }
-    nav h2,
     .spacer {
       display: none;
     }

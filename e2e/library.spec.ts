@@ -80,7 +80,7 @@ test('trash and restore from the keyboard', async ({ page, prism, context }) => 
   await lib.keyboard.press('j');
   await lib.keyboard.press('r');
   await expect(lib.getByText('Trash is empty.')).toBeVisible();
-  await lib.getByRole('button', { name: /All captures/ }).click();
+  await lib.getByRole('button', { name: /All sites/ }).click();
   await expect(cards(lib)).toHaveCount(1);
 });
 
@@ -243,10 +243,21 @@ test('group by date or site, remembered', async ({ page, prism, context }) => {
   await expect(lib.getByRole('heading', { name: /^Today/ })).toBeVisible();
   await expect(lib.getByRole('heading', { name: /^Yesterday/ })).toBeVisible();
 
-  await lib.getByRole('radio', { name: 'Site' }).click();
+  // View ▾: group by site, then no groups, oldest first; remembered.
+  await lib.getByRole('button', { name: 'View', exact: true }).click();
+  await lib.getByRole('menuitemradio', { name: 'Site' }).click();
   await expect(lib.getByRole('heading', { name: /^localhost:5174/ })).toBeVisible();
   await expect(lib.getByRole('heading', { name: /^Today/ })).toHaveCount(0);
+  const newestFirst = await cards(lib).first().getAttribute('data-id');
+  await lib.getByRole('menuitemradio', { name: 'Oldest first' }).click();
+  await expect(cards(lib).last()).toHaveAttribute('data-id', newestFirst!);
+  await lib.keyboard.press('Escape');
+  await expect(lib.getByRole('menu')).toHaveCount(0);
   await lib.reload();
-  await expect(lib.getByRole('radio', { name: 'Site' })).toHaveAttribute('aria-checked', 'true');
   await expect(lib.getByRole('heading', { name: /^localhost:5174/ })).toBeVisible();
+  await expect(cards(lib).last()).toHaveAttribute('data-id', newestFirst!);
+  await lib.getByRole('button', { name: 'View', exact: true }).click();
+  await expect(lib.getByRole('menuitemradio', { name: 'Site' })).toHaveAttribute('aria-checked', 'true');
+  await lib.getByRole('menuitemradio', { name: 'None' }).click();
+  await expect(lib.getByRole('heading', { level: 3 })).toHaveCount(0);
 });

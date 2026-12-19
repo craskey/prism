@@ -11,11 +11,12 @@ export type Prefs = {
   // so the location is a subfolder there, or "ask" to pick any folder each time.
   saveFolder: string; // '' = Downloads itself
   saveAsk: boolean;
-  libraryGroup: 'date' | 'site';
+  libraryGroup: 'date' | 'site' | 'none';
+  libraryOrder: 'newest' | 'oldest';
 };
 
 const KEY = 'prefs';
-const DEFAULTS: Prefs = { copyAtScreenSize: true, editor: null, saveFolder: '', saveAsk: false, libraryGroup: 'date' };
+const DEFAULTS: Prefs = { copyAtScreenSize: true, editor: null, saveFolder: '', saveAsk: false, libraryGroup: 'date', libraryOrder: 'newest' };
 
 // A subfolder name Chrome will accept: no traversal, no characters Windows or macOS reject.
 export const cleanFolder = (s: string) =>

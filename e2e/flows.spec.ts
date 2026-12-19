@@ -142,20 +142,23 @@ test('stopping a flow opens its page: captions, copy steps, tall image, and it l
   // The Library lists it under Flows.
   const lib = await context.newPage();
   await lib.goto(`chrome-extension://${new URL(prism.sw.url()).host}/library.html`);
-  // A flow is one card: in All captures, in its site and under Flows; never under Shots.
-  const count = (name: RegExp) => lib.getByRole('button', { name }).locator('.count');
-  await expect(count(/^All captures/)).toHaveText('1');
-  await expect(count(/^Shots/)).toHaveText('0');
-  await expect(count(/^Flows/)).toHaveText('1');
+  // A flow is one card: under All and Flows, in its site; never under Screenshots.
+  const allSites = lib.getByRole('button', { name: /^All sites/ }).locator('.count');
+  await expect(allSites).toHaveText('1');
   const card = lib.getByRole('option', { name: 'Flow: Sign in' });
   await expect(card).toBeVisible();
   await expect(card).toContainText('Flow · 2 steps');
-  await lib.getByRole('button', { name: /^localhost/ }).click();
-  await expect(lib.getByRole('option')).toHaveCount(1);
-  await lib.getByRole('button', { name: /^Shots/ }).click();
+  await lib.getByRole('radio', { name: 'Screenshots' }).click();
+  await expect(allSites).toHaveText('0'); // rail counts follow the tab
   await expect(lib.getByRole('option')).toHaveCount(0);
+  // Site + Flows combine; the summary says what you're looking at, × shows everything.
+  await lib.getByRole('radio', { name: 'Flows' }).click();
+  await lib.getByRole('button', { name: /^localhost/ }).click();
+  await expect(lib.locator('.summary')).toHaveText(/localhost:5174 · Flows · 1/);
+  await expect(lib.getByRole('option')).toHaveCount(1);
+  await lib.getByRole('button', { name: 'Show everything' }).click();
+  await expect(lib.locator('.summary')).toHaveCount(0);
   // Search finds it by the text in any step.
-  await lib.getByRole('button', { name: /^All captures/ }).click();
   await lib.getByRole('searchbox').fill('Wrong password');
   await expect(lib.getByRole('option', { name: 'Flow: Sign in' })).toBeVisible();
   // Enter on the card opens the flow.
