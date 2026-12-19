@@ -68,7 +68,7 @@ async function handle(msg: ToOffscreen) {
       latest?.close();
       latest = undefined;
       await saveBlob('latest', await s.finish());
-      return { timeouts, waited, clipped: s.clipped };
+      return { timeouts, waited, clipped: s.clipped, scale: s.scale };
     }
   }
 }

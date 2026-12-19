@@ -15,6 +15,8 @@ export type CaptureMeta = {
   url: string;
   pageTitle: string;
   env: Env;
+  // Image pixels per CSS pixel, measured from the captured bitmap (not devicePixelRatio).
+  scale: number;
 };
 
 // Editor state, stored beside the untouched original (SPEC §5.3: non-destructive).

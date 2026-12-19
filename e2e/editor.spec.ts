@@ -1,0 +1,127 @@
+// v0.1 editor (SPEC §5.3): draw with real input, then check the exported PNG's pixels.
+
+import { PARENT, expect, test } from './fixtures';
+import type { Page } from '@playwright/test';
+
+const IFRAME = `${PARENT}/iframe.html`;
+const RED = [0xff, 0x3b, 0x30];
+
+const near = (a: number[], b: number[], tol = 12) => b.every((v, i) => Math.abs((a[i] ?? 0) - v) <= tol);
+
+// Make a capture, open it in the editor, and keep a page on localhost to read the clipboard from
+// (the clipboard is shared; reading needs a page with clipboard permission).
+async function setup(page: Page, prism: any, context: any) {
+  await page.goto(IFRAME);
+  await prism.open(page);
+  const t = Date.now();
+  await page.keyboard.press('Enter');
+  await prism.waitForLog('clipboard', t);
+  const id = (await prism.sw.evaluate(() => (globalThis as any).__prismTest.latestCapture()))!.id as string;
+  const editor: Page = await context.newPage();
+  await editor.goto(`chrome-extension://${new URL(prism.sw.url()).host}/editor.html#${id}`);
+  await editor.locator('svg[role="img"]').waitFor();
+  const canvas = (await editor.locator('svg[role="img"]').boundingBox())!;
+  // Screen point for a fraction of the image.
+  const at = (fx: number, fy: number) => ({ x: canvas.x + canvas.width * fx, y: canvas.y + canvas.height * fy });
+  return { editor, at, canvas };
+}
+
+async function drag(p: Page, a: { x: number; y: number }, b: { x: number; y: number }) {
+  await p.mouse.move(a.x, a.y);
+  await p.mouse.down();
+  await p.mouse.move((a.x + b.x) / 2, (a.y + b.y) / 2, { steps: 4 });
+  await p.mouse.move(b.x, b.y, { steps: 4 });
+  await p.mouse.up();
+}
+
+// Copy from the editor, then decode the clipboard PNG on the localhost page.
+async function exported(editor: Page, reader: Page) {
+  await editor.bringToFront();
+  await expect(editor.getByRole('status')).toBeHidden(); // a previous copy's toast must not count
+  await editor.keyboard.press('Meta+c');
+  await editor.getByRole('status').waitFor();
+  await reader.bringToFront();
+  return reader.evaluate(async () => {
+    const item = (await navigator.clipboard.read())[0]!;
+    const bmp = await createImageBitmap(await item.getType('image/png'));
+    const c = new OffscreenCanvas(bmp.width, bmp.height).getContext('2d')!;
+    c.drawImage(bmp, 0, 0);
+    (globalThis as any).__px = (fx: number, fy: number) => [...c.getImageData(Math.floor(bmp.width * fx), Math.floor(bmp.height * fy), 1, 1).data];
+    return { width: bmp.width, height: bmp.height };
+  });
+}
+const px = (reader: Page, fx: number, fy: number) => reader.evaluate(([x, y]) => (globalThis as any).__px(x, y) as number[], [fx, fy]);
+
+test('arrow is drawn into the exported image', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('a');
+  await drag(editor, at(0.6, 0.8), at(0.9, 0.8));
+  const size = await exported(editor, page);
+  expect(size.width).toBeGreaterThan(0);
+  expect(near(await px(page, 0.7, 0.8), RED)).toBe(true);
+});
+
+test('undo removes and redo restores', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('b');
+  await drag(editor, at(0.6, 0.7), at(0.9, 0.9));
+  const boxes = editor.locator('svg[role="img"] rect[data-id]');
+  await expect(boxes).toHaveCount(1);
+  await editor.keyboard.press('Meta+z');
+  await expect(boxes).toHaveCount(0);
+  await editor.keyboard.press('Meta+Shift+z');
+  await expect(boxes).toHaveCount(1);
+});
+
+test('blur pixelates the region in the export', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  // The parent page title text sits around here; after blur, neighbouring pixels in a block match.
+  await editor.keyboard.press('x');
+  await drag(editor, at(0.14, 0.03), at(0.47, 0.1));
+  await exported(editor, page);
+  const a = await px(page, 0.2, 0.06);
+  const b = await px(page, 0.2 + 1 / 2560, 0.06);
+  expect(a).toEqual(b);
+});
+
+test('step numbers count up and renumber after delete', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('n');
+  for (const fx of [0.7, 0.8, 0.9]) await editor.mouse.click(at(fx, 0.9).x, at(fx, 0.9).y);
+  const numbers = editor.locator('svg[role="img"] g[data-id] text');
+  await expect(numbers).toHaveText(['1', '2', '3']);
+  await editor.keyboard.press('v');
+  await editor.mouse.click(at(0.7, 0.9).x, at(0.7, 0.9).y);
+  await editor.keyboard.press('Backspace');
+  await expect(numbers).toHaveText(['1', '2']);
+});
+
+test('text is typed in place and exported', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('t');
+  await editor.mouse.click(at(0.6, 0.85).x, at(0.6, 0.85).y);
+  await editor.keyboard.type('Bug here');
+  await editor.keyboard.press('Escape');
+  await expect(editor.locator('svg[role="img"] text[data-id]')).toHaveText('Bug here');
+});
+
+test('crop changes the exported size', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  const before = await exported(editor, page);
+  await editor.bringToFront();
+  await editor.keyboard.press('c');
+  await drag(editor, at(0.25, 0.25), at(0.75, 0.75));
+  await editor.keyboard.press('Enter');
+  const after = await exported(editor, page);
+  expect(Math.abs(after.width - before.width / 2)).toBeLessThanOrEqual(4);
+  expect(Math.abs(after.height - before.height / 2)).toBeLessThanOrEqual(4);
+});
+
+test('edits survive a reload (stored beside the untouched original)', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('a');
+  await drag(editor, at(0.6, 0.8), at(0.9, 0.8));
+  await editor.waitForTimeout(500);
+  await editor.reload();
+  await expect(editor.locator('svg[role="img"] g[data-id]')).toHaveCount(1);
+});

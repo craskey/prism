@@ -51,7 +51,7 @@ function env(): Env {
   return { browser: browserName, os: uad?.platform || navigator.platform, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio };
 }
 
-const meta = (kind: CaptureKind): CaptureMeta => ({ kind, url: location.href, pageTitle: document.title, env: env() });
+const meta = (kind: CaptureKind, scale: number): CaptureMeta => ({ kind, url: location.href, pageTitle: document.title, env: env(), scale });
 
 function base64ToBlob(dataUrl: string): Blob {
   // No fetch(): page CSP can block data: URLs, but decoding by hand is never blocked.
@@ -197,7 +197,7 @@ function mount() {
     const ms = Math.round(performance.now() - t0);
     shutter();
     const dataUrl = await blobToDataUrl(b);
-    const saved = await send<Saved>({ to: 'bg', type: 'save', dataUrl, meta: meta(kind) });
+    const saved = await send<Saved>({ to: 'bg', type: 'save', dataUrl, meta: meta(kind, scale) });
     thumb(dataUrl, saved.id, c.ok);
     void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
   }
@@ -227,7 +227,7 @@ function mount() {
     close();
     (async () => {
       try {
-        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta('full-page') });
+        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta('full-page', scale) });
         if (saved.error) throw new Error(saved.error);
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;

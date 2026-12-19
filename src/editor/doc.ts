@@ -1,0 +1,197 @@
+// Editor document: annotation layers over an untouched original (SPEC §5.3).
+// All coordinates are in image pixels. One renderer (`layersSvg`) draws both the screen and the export,
+// so what you see is exactly what gets copied.
+
+export type Pt = { x: number; y: number };
+export type Box = { x: number; y: number; width: number; height: number };
+
+type Base = { id: string; color: string; stroke: number };
+export type Layer =
+  | (Base & { type: 'arrow'; a: Pt; b: Pt })
+  | (Base & { type: 'box'; box: Box })
+  | (Base & { type: 'text'; at: Pt; text: string; size: number })
+  | (Base & { type: 'blur'; box: Box; patch: string })
+  | (Base & { type: 'step'; at: Pt; r: number })
+  | (Base & { type: 'pen'; points: Pt[] });
+
+export type Doc = { layers: Layer[]; crop: Box | null };
+
+export const COLORS = ['#FF3B30', '#FFB020', '#3DF5B0', '#6B8AFF', '#ECECF1', '#0E0E12'];
+
+export const uid = () => crypto.randomUUID().slice(0, 8);
+
+export function normBox(a: Pt, b: Pt): Box {
+  return { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), width: Math.abs(b.x - a.x), height: Math.abs(b.y - a.y) };
+}
+
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+// Step numbers follow layer order, so deleting ② renumbers ③ to ②.
+export function stepNumbers(layers: Layer[]) {
+  const n = new Map<string, number>();
+  let i = 0;
+  for (const l of layers) if (l.type === 'step') n.set(l.id, ++i);
+  return n;
+}
+
+function arrowSvg(l: Extract<Layer, { type: 'arrow' }>) {
+  const dx = l.b.x - l.a.x;
+  const dy = l.b.y - l.a.y;
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const head = Math.min(len * 0.45, l.stroke * 4.5);
+  const wing = head * 0.6;
+  // The shaft stops inside the head so its square end never pokes out of the point.
+  const sx = l.b.x - ux * head * 0.8;
+  const sy = l.b.y - uy * head * 0.8;
+  const p1 = `${l.b.x - ux * head - uy * wing},${l.b.y - uy * head + ux * wing}`;
+  const p2 = `${l.b.x - ux * head + uy * wing},${l.b.y - uy * head - ux * wing}`;
+  return `<g data-id="${l.id}"><line x1="${l.a.x}" y1="${l.a.y}" x2="${sx}" y2="${sy}" stroke="${l.color}" stroke-width="${l.stroke}" stroke-linecap="round"/><polygon points="${l.b.x},${l.b.y} ${p1} ${p2}" fill="${l.color}" stroke="${l.color}" stroke-width="${l.stroke * 0.5}" stroke-linejoin="round"/></g>`;
+}
+
+// Light text gets a dark halo and dark text a light one, so labels read on any background.
+const halo = (color: string) => (['#ECECF1', '#FFB020', '#3DF5B0'].includes(color) ? '#0E0E12' : '#FFFFFF');
+
+export function layersSvg(layers: Layer[]): string {
+  const steps = stepNumbers(layers);
+  return layers
+    .map((l) => {
+      switch (l.type) {
+        case 'arrow':
+          return arrowSvg(l);
+        case 'box':
+          return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${l.stroke}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}"/>`;
+        case 'blur':
+          return `<image data-id="${l.id}" href="${l.patch}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`;
+        case 'step': {
+          const n = steps.get(l.id)!;
+          return `<g data-id="${l.id}"><circle cx="${l.at.x}" cy="${l.at.y}" r="${l.r}" fill="${l.color}" stroke="#FFFFFF" stroke-width="${l.r * 0.12}"/><text x="${l.at.x}" y="${l.at.y}" fill="${halo(l.color) === '#FFFFFF' ? '#FFFFFF' : '#0E0E12'}" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.r * 1.1}" text-anchor="middle" dominant-baseline="central">${n}</text></g>`;
+        }
+        case 'pen':
+          return `<polyline data-id="${l.id}" points="${l.points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        case 'text': {
+          const lines = l.text.split('\n');
+          const tspans = lines.map((line, i) => `<tspan x="${l.at.x}" dy="${i === 0 ? 0 : l.size * 1.25}">${esc(line) || ' '}</tspan>`).join('');
+          return `<text data-id="${l.id}" x="${l.at.x}" y="${l.at.y}" fill="${l.color}" stroke="${halo(l.color)}" stroke-width="${l.size * 0.16}" paint-order="stroke" stroke-linejoin="round" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.size}" dominant-baseline="hanging">${tspans}</text>`;
+        }
+      }
+    })
+    .join('');
+}
+
+// Bounding box used for selection outlines and moving.
+export function bounds(l: Layer): Box {
+  switch (l.type) {
+    case 'arrow':
+      return normBox(l.a, l.b);
+    case 'box':
+    case 'blur':
+      return l.box;
+    case 'step':
+      return { x: l.at.x - l.r, y: l.at.y - l.r, width: l.r * 2, height: l.r * 2 };
+    case 'pen': {
+      const xs = l.points.map((p) => p.x);
+      const ys = l.points.map((p) => p.y);
+      return { x: Math.min(...xs), y: Math.min(...ys), width: Math.max(...xs) - Math.min(...xs), height: Math.max(...ys) - Math.min(...ys) };
+    }
+    case 'text': {
+      const lines = l.text.split('\n');
+      const w = Math.max(...lines.map((s) => s.length)) * l.size * 0.58;
+      return { x: l.at.x, y: l.at.y, width: w, height: lines.length * l.size * 1.25 };
+    }
+  }
+}
+
+function distToSegment(p: Pt, a: Pt, b: Pt) {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+
+// Topmost layer under the point. Outlines (box, arrow, pen) are hit near their strokes only,
+// so you can still click things inside an outlined box.
+export function hitTest(layers: Layer[], p: Pt, tol: number): Layer | null {
+  for (let i = layers.length - 1; i >= 0; i--) {
+    const l = layers[i]!;
+    const t = tol + l.stroke;
+    switch (l.type) {
+      case 'arrow':
+        if (distToSegment(p, l.a, l.b) <= t) return l;
+        break;
+      case 'pen':
+        for (let j = 1; j < l.points.length; j++) if (distToSegment(p, l.points[j - 1]!, l.points[j]!) <= t) return l;
+        break;
+      case 'box': {
+        const { x, y, width: w, height: h } = l.box;
+        const inside = p.x >= x - t && p.x <= x + w + t && p.y >= y - t && p.y <= y + h + t;
+        const innerHole = p.x > x + t && p.x < x + w - t && p.y > y + t && p.y < y + h - t;
+        if (inside && !innerHole) return l;
+        break;
+      }
+      default: {
+        const b = bounds(l);
+        if (p.x >= b.x - tol && p.x <= b.x + b.width + tol && p.y >= b.y - tol && p.y <= b.y + b.height + tol) return l;
+      }
+    }
+  }
+  return null;
+}
+
+export function moved(l: Layer, dx: number, dy: number): Layer {
+  const m = (p: Pt) => ({ x: p.x + dx, y: p.y + dy });
+  switch (l.type) {
+    case 'arrow':
+      return { ...l, a: m(l.a), b: m(l.b) };
+    case 'box':
+    case 'blur':
+      return { ...l, box: { ...l.box, x: l.box.x + dx, y: l.box.y + dy } };
+    case 'step':
+    case 'text':
+      return { ...l, at: m(l.at) };
+    case 'pen':
+      return { ...l, points: l.points.map(m) };
+  }
+}
+
+// Pixelate a region of the original. Blocks scale with the region so text is unreadable at any size.
+export function pixelate(img: ImageBitmap, box: Box): string {
+  const w = Math.max(1, Math.round(box.width));
+  const h = Math.max(1, Math.round(box.height));
+  const block = Math.max(6, Math.round(Math.min(w, h) / 6));
+  const sw = Math.max(1, Math.ceil(w / block));
+  const sh = Math.max(1, Math.ceil(h / block));
+  const small = document.createElement('canvas');
+  small.width = sw;
+  small.height = sh;
+  small.getContext('2d')!.drawImage(img, box.x, box.y, w, h, 0, 0, sw, sh);
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(small, 0, 0, w, h);
+  return out.toDataURL('image/png');
+}
+
+// Flatten original + layers (+ crop) into a PNG.
+export async function exportPng(img: ImageBitmap, doc: Doc): Promise<Blob> {
+  const crop = doc.crop ?? { x: 0, y: 0, width: img.width, height: img.height };
+  const canvas = new OffscreenCanvas(Math.round(crop.width), Math.round(crop.height));
+  const ctx = canvas.getContext('2d')!;
+  ctx.drawImage(img, -crop.x, -crop.y);
+  if (doc.layers.length) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${img.width}" height="${img.height}" viewBox="0 0 ${img.width} ${img.height}">${layersSvg(doc.layers)}</svg>`;
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    try {
+      const el = new Image();
+      el.src = url;
+      await el.decode();
+      ctx.drawImage(el, -crop.x, -crop.y, img.width, img.height);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  return canvas.convertToBlob({ type: 'image/png' });
+}

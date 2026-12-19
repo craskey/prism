@@ -104,6 +104,9 @@ test.describe('capture', () => {
     await page.goto(IFRAME);
     const child = page.frames().find((f) => f.url().startsWith(CHILD_ORIGIN))!;
     await child.waitForLoadState();
+    // The child is a separate process: wait until it has actually painted before Prism snapshots the tab.
+    await child.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await page.waitForTimeout(100);
     // Ground truth in top-frame pixels. Playwright's boundingBox leaves out the frame's border and
     // padding, so compute it: the frame's content-box origin + the child's own rect.
     const origin = await page.evaluate(() => {

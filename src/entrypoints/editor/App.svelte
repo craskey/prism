@@ -1,0 +1,900 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { getCapture, latestCapture, saveEdit, type Capture } from '@/lib/captures';
+  import {
+    COLORS,
+    bounds,
+    exportPng,
+    hitTest,
+    layersSvg,
+    moved,
+    normBox,
+    pixelate,
+    uid,
+    type Box,
+    type Doc,
+    type Layer,
+    type Pt,
+  } from '@/editor/doc';
+
+  type Tool = 'select' | 'arrow' | 'box' | 'text' | 'blur' | 'step' | 'pen' | 'crop';
+
+  const TOOLS: { id: Tool; key: string; label: string; icon: string }[] = [
+    { id: 'select', key: 'V', label: 'Select', icon: '<path d="M4 3l9 4.2-3.8 1.3L7.9 12.3z" fill="currentColor"/>' },
+    { id: 'arrow', key: 'A', label: 'Arrow', icon: '<path d="M3 13L13 3M6.5 3H13v6.5"/>' },
+    { id: 'box', key: 'B', label: 'Box', icon: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/>' },
+    { id: 'text', key: 'T', label: 'Text', icon: '<path d="M3 4V3h10v1M8 3v10M6 13h4"/>' },
+    { id: 'blur', key: 'X', label: 'Blur', icon: '<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M2.5 6.2h11M2.5 9.8h11M6.2 2.5v11M9.8 2.5v11" stroke-opacity=".55"/>' },
+    { id: 'step', key: 'N', label: 'Step number', icon: '<circle cx="8" cy="8" r="5.5"/><path d="M7 6.2l1.3-.9V11"/>' },
+    { id: 'pen', key: 'P', label: 'Pen', icon: '<path d="M3 13c2-1 2.5-4 5-5.5S12 6 13 3"/>' },
+    { id: 'crop', key: 'C', label: 'Crop', icon: '<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>' },
+  ];
+  const SIZES = ['S', 'M', 'L'] as const;
+
+  let capture = $state<Capture | null>(null);
+  let img: ImageBitmap | null = null;
+  let imgUrl = $state('');
+  let missing = $state(false);
+
+  let doc = $state<Doc>({ layers: [], crop: null });
+  let undoStack: string[] = [];
+  let redoStack: string[] = [];
+  let canUndo = $state(false);
+  let canRedo = $state(false);
+
+  let tool = $state<Tool>('select');
+  let color = $state(COLORS[0]!);
+  let sizeIndex = $state(1);
+  let selectedId = $state<string | null>(null);
+
+  let draft = $state<Layer | null>(null);
+  let cropDraft = $state<Box | null>(null);
+  let editing = $state<{ id: string | null; at: Pt; text: string } | null>(null);
+
+  let svg = $state<SVGSVGElement>();
+  let wrapW = $state(0);
+  let wrapH = $state(0);
+  let zoom = $state(1);
+  let toast = $state('');
+
+  // Image pixels per CSS pixel at capture time; older captures fall back to the page's ratio.
+  const dpr = $derived(capture?.scale ?? capture?.env.dpr ?? 1);
+  const unit = $derived(dpr); // image pixels per CSS pixel at capture time
+  const stroke = $derived([2, 4, 7][sizeIndex]! * unit);
+  const textSize = $derived([14, 18, 26][sizeIndex]! * unit);
+  const stepR = $derived([11, 14, 18][sizeIndex]! * unit);
+
+  const full = $derived<Box>(capture ? { x: 0, y: 0, width: capture.width, height: capture.height } : { x: 0, y: 0, width: 1, height: 1 });
+  const view = $derived<Box>(tool === 'crop' ? full : (doc.crop ?? full));
+  const fit = $derived(Math.min(1, (wrapW - 64) / (view.width / dpr), (wrapH - 64) / (view.height / dpr)));
+  const cssW = $derived(Math.max(1, (view.width / dpr) * fit * zoom));
+  const cssH = $derived(Math.max(1, (view.height / dpr) * fit * zoom));
+  const px = $derived(view.width / cssW); // image pixels per screen pixel, for handle sizes
+
+  const selected = $derived(doc.layers.find((l) => l.id === selectedId) ?? null);
+  const rendered = $derived(layersSvg(draft ? [...doc.layers.filter((l) => l.id !== editing?.id), draft] : doc.layers.filter((l) => l.id !== editing?.id)));
+
+  // ── history ────────────────────────────────────────────────────────────────
+
+  const snap = () => JSON.stringify($state.snapshot(doc));
+  let persistTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function commit(next: Doc) {
+    undoStack.push(snap());
+    redoStack = [];
+    doc = next;
+    afterChange();
+  }
+
+  function afterChange() {
+    canUndo = undoStack.length > 0;
+    canRedo = redoStack.length > 0;
+    clearTimeout(persistTimer);
+    const id = capture?.id;
+    persistTimer = setTimeout(() => id && saveEdit(id, $state.snapshot(doc) as Doc), 300);
+  }
+
+  function undo() {
+    const prev = undoStack.pop();
+    if (!prev) return;
+    redoStack.push(snap());
+    doc = JSON.parse(prev);
+    selectedId = null;
+    afterChange();
+  }
+
+  function redo() {
+    const next = redoStack.pop();
+    if (!next) return;
+    undoStack.push(snap());
+    doc = JSON.parse(next);
+    selectedId = null;
+    afterChange();
+  }
+
+  const replaceLayer = (l: Layer) => commit({ ...doc, layers: doc.layers.map((x) => (x.id === l.id ? l : x)) });
+
+  // ── pointer ────────────────────────────────────────────────────────────────
+
+  function toImage(e: PointerEvent | MouseEvent): Pt {
+    const p = svg!.createSVGPoint();
+    p.x = e.clientX;
+    p.y = e.clientY;
+    const r = p.matrixTransform(svg!.getScreenCTM()!.inverse());
+    return { x: r.x, y: r.y };
+  }
+
+  const clampBox = (b: Box): Box => {
+    const x = Math.max(0, b.x);
+    const y = Math.max(0, b.y);
+    return { x, y, width: Math.min(full.width, b.x + b.width) - x, height: Math.min(full.height, b.y + b.height) - y };
+  };
+
+  type Gesture =
+    | { kind: 'draw'; start: Pt }
+    | { kind: 'move'; start: Pt; original: Layer; moved: boolean }
+    | { kind: 'handle'; which: 'a' | 'b' | 'br'; original: Layer }
+    | null;
+  let gesture: Gesture = null;
+
+  function handleAt(l: Layer, p: Pt): 'a' | 'b' | 'br' | null {
+    const r = 7 * px;
+    if (l.type === 'arrow') {
+      if (Math.hypot(p.x - l.a.x, p.y - l.a.y) <= r) return 'a';
+      if (Math.hypot(p.x - l.b.x, p.y - l.b.y) <= r) return 'b';
+    }
+    if (l.type === 'box' || l.type === 'blur') {
+      if (Math.hypot(p.x - (l.box.x + l.box.width), p.y - (l.box.y + l.box.height)) <= r) return 'br';
+    }
+    return null;
+  }
+
+  function onDown(e: PointerEvent) {
+    if (e.button !== 0 || editing) return;
+    const p = toImage(e);
+    if (tool === 'text') {
+      // Keep focus where it is; the click would otherwise blur the text box that's about to open.
+      e.preventDefault();
+      const hit = hitTest(doc.layers, p, 4 * px);
+      if (hit?.type === 'text') return startEditing(hit);
+      editing = { id: null, at: p, text: '' };
+      return;
+    }
+    svg!.setPointerCapture(e.pointerId);
+    if (tool === 'select') {
+      const h = selected && handleAt(selected, p);
+      if (selected && h) {
+        gesture = { kind: 'handle', which: h, original: $state.snapshot(selected) as Layer };
+        return;
+      }
+      const hit = hitTest(doc.layers, p, 6 * px);
+      selectedId = hit?.id ?? null;
+      if (hit) gesture = { kind: 'move', start: p, original: $state.snapshot(hit) as Layer, moved: false };
+      return;
+    }
+    if (tool === 'step') {
+      commit({ ...doc, layers: [...doc.layers, { id: uid(), type: 'step', at: p, r: stepR, color, stroke: 0 }] });
+      return;
+    }
+    gesture = { kind: 'draw', start: p };
+    if (tool === 'crop') cropDraft = { x: p.x, y: p.y, width: 0, height: 0 };
+    if (tool === 'pen') draft = { id: uid(), type: 'pen', points: [p], color, stroke };
+  }
+
+  function onMove(e: PointerEvent) {
+    if (!gesture) return;
+    const p = toImage(e);
+    if (gesture.kind === 'move') {
+      const dx = p.x - gesture.start.x;
+      const dy = p.y - gesture.start.y;
+      gesture.moved ||= Math.hypot(dx, dy) > 2 * px;
+      const m = moved(gesture.original, dx, dy);
+      doc.layers = doc.layers.map((l) => (l.id === m.id ? m : l));
+      return;
+    }
+    if (gesture.kind === 'handle') {
+      const o = gesture.original;
+      const next: Layer =
+        o.type === 'arrow' ? { ...o, [gesture.which]: p } : o.type === 'box' || o.type === 'blur' ? { ...o, box: normBox({ x: o.box.x, y: o.box.y }, p) } : o;
+      doc.layers = doc.layers.map((l) => (l.id === next.id ? next : l));
+      return;
+    }
+    const s = gesture.start;
+    if (tool === 'arrow') draft = { id: draft?.id ?? uid(), type: 'arrow', a: s, b: p, color, stroke };
+    if (tool === 'box') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color, stroke };
+    if (tool === 'blur') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color: '#6B8AFF', stroke: 1.5 * px };
+    if (tool === 'pen' && draft?.type === 'pen') draft = { ...draft, points: [...draft.points, p] };
+    if (tool === 'crop') cropDraft = clampBox(normBox(s, p));
+  }
+
+  function onUp() {
+    const g = gesture;
+    gesture = null;
+    if (!g) return;
+    if (g.kind === 'move' || g.kind === 'handle') {
+      const now = doc.layers.find((l) => l.id === g.original.id)!;
+      if (g.kind === 'move' && !g.moved) return;
+      // Re-pixelate a resized blur from the original image.
+      const final = now.type === 'blur' && g.kind === 'handle' ? { ...now, box: clampBox(now.box), patch: pixelate(img!, clampBox(now.box)) } : now;
+      doc.layers = doc.layers.map((l) => (l.id === final.id ? (g.original as Layer) : l));
+      replaceLayer(final);
+      return;
+    }
+    const d = draft;
+    draft = null;
+    if (tool === 'crop') return; // applied with Enter or the Apply button
+    if (!d) return;
+    const tiny = 4 * px;
+    if (d.type === 'arrow' && Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < tiny * 2) return;
+    if (d.type === 'box' && (d.box.width < tiny || d.box.height < tiny)) return;
+    if (d.type === 'pen' && d.points.length < 2) return;
+    if (tool === 'blur' && d.type === 'box') {
+      const box = clampBox(d.box);
+      commit({ ...doc, layers: [...doc.layers, { id: d.id, type: 'blur', box, patch: pixelate(img!, box), color: '', stroke: 0 }] });
+      return;
+    }
+    commit({ ...doc, layers: [...doc.layers, d] });
+  }
+
+  // ── text ───────────────────────────────────────────────────────────────────
+
+  function startEditing(l: Extract<Layer, { type: 'text' }>) {
+    selectedId = l.id;
+    color = l.color;
+    editing = { id: l.id, at: l.at, text: l.text };
+  }
+
+  function commitText() {
+    const e = editing;
+    editing = null;
+    if (!e) return;
+    const text = e.text.replace(/\s+$/, '');
+    const existing = e.id ? doc.layers.find((l) => l.id === e.id) : null;
+    if (!text) {
+      if (existing) commit({ ...doc, layers: doc.layers.filter((l) => l.id !== existing.id) });
+      return;
+    }
+    if (existing?.type === 'text') return replaceLayer({ ...existing, text });
+    const l: Layer = { id: uid(), type: 'text', at: e.at, text, size: textSize, color, stroke: 0 };
+    commit({ ...doc, layers: [...doc.layers, l] });
+    selectedId = l.id;
+  }
+
+  function editorStyle(e: NonNullable<typeof editing>) {
+    if (!svg) return '';
+    const m = svg.getScreenCTM()!;
+    const wrap = svg.parentElement!.getBoundingClientRect();
+    const p = svg.createSVGPoint();
+    p.x = e.at.x;
+    p.y = e.at.y;
+    const s = p.matrixTransform(m);
+    const layer = e.id ? doc.layers.find((l) => l.id === e.id) : null;
+    const size = (layer?.type === 'text' ? layer.size : textSize) / px;
+    return `left:${s.x - wrap.left}px;top:${s.y - wrap.top}px;font-size:${size}px;color:${color}`;
+  }
+
+  // ── crop ───────────────────────────────────────────────────────────────────
+
+  function applyCrop() {
+    if (cropDraft && cropDraft.width > 8 * px && cropDraft.height > 8 * px) commit({ ...doc, crop: cropDraft });
+    cropDraft = null;
+    tool = 'select';
+  }
+
+  function resetCrop() {
+    commit({ ...doc, crop: null });
+  }
+
+  // ── style changes apply to the selection too ───────────────────────────────
+
+  function pickColor(c: string) {
+    color = c;
+    if (selected && selected.type !== 'blur') replaceLayer({ ...selected, color: c } as Layer);
+  }
+
+  function pickSize(i: number) {
+    sizeIndex = i;
+    if (!selected) return;
+    const s = [2, 4, 7][i]! * unit;
+    if (selected.type === 'text') replaceLayer({ ...selected, size: [14, 18, 26][i]! * unit });
+    else if (selected.type === 'step') replaceLayer({ ...selected, r: [11, 14, 18][i]! * unit });
+    else if (selected.type !== 'blur') replaceLayer({ ...selected, stroke: s } as Layer);
+  }
+
+  function deleteSelected() {
+    if (!selected) return;
+    commit({ ...doc, layers: doc.layers.filter((l) => l.id !== selected.id) });
+    selectedId = null;
+  }
+
+  // ── output ─────────────────────────────────────────────────────────────────
+
+  function flash(msg: string) {
+    toast = msg;
+    setTimeout(() => toast === msg && (toast = ''), 1600);
+  }
+
+  async function copy() {
+    if (!img) return;
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': exportPng(img, $state.snapshot(doc) as Doc) })]);
+      flash('Copied. Paste anywhere.');
+    } catch (e) {
+      flash(`Not copied: ${String(e)}`);
+    }
+  }
+
+  async function save() {
+    if (!img || !capture) return;
+    const blob = await exportPng(img, $state.snapshot(doc) as Doc);
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `prism-${capture.domain || 'capture'}-${new Date(capture.createdAt).toISOString().slice(0, 19).replace(/[T:]/g, '-')}.png`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    flash('Saved to Downloads.');
+  }
+
+  async function copyEnv() {
+    if (!capture) return;
+    const e = capture.env;
+    await navigator.clipboard.writeText(`${e.browser} · ${e.os} · ${e.viewport.join('×')} @${e.dpr}x · ${capture.url} · ${new Date(capture.createdAt).toISOString()}`);
+    flash('Environment copied.');
+  }
+
+  // ── keyboard ───────────────────────────────────────────────────────────────
+
+  function onKey(e: KeyboardEvent) {
+    if (editing) {
+      if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
+        e.preventDefault();
+        commitText();
+      }
+      return;
+    }
+    const mod = e.metaKey || e.ctrlKey;
+    const k = e.key.toLowerCase();
+    if (mod && k === 'z') return void (e.preventDefault(), e.shiftKey ? redo() : undo());
+    if (mod && k === 'y') return void (e.preventDefault(), redo());
+    if (mod && k === 'c' && !getSelection()?.toString()) return void (e.preventDefault(), copy());
+    if (mod && k === 's') return void (e.preventDefault(), save());
+    if (mod && (k === '=' || k === '+')) return void (e.preventDefault(), (zoom = Math.min(8, zoom * 1.25)));
+    if (mod && k === '-') return void (e.preventDefault(), (zoom = Math.max(0.1, zoom / 1.25)));
+    if (mod && k === '0') return void (e.preventDefault(), (zoom = 1));
+    if (mod) return;
+    if (e.key === 'Escape') {
+      if (cropDraft) cropDraft = null;
+      else if (selectedId) selectedId = null;
+      else tool = 'select';
+      return;
+    }
+    if (e.key === 'Enter' && tool === 'crop') return applyCrop();
+    if ((e.key === 'Delete' || e.key === 'Backspace') && selected) return void (e.preventDefault(), deleteSelected());
+    if (e.key.startsWith('Arrow') && selected) {
+      e.preventDefault();
+      const d = (e.shiftKey ? 10 : 1) * unit;
+      const [dx, dy] = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[e.key] ?? [0, 0];
+      return replaceLayer(moved(selected, dx!, dy!));
+    }
+    const t = TOOLS.find((x) => x.key.toLowerCase() === k);
+    if (t) {
+      tool = t.id;
+      if (t.id !== 'select') selectedId = null;
+    }
+  }
+
+  // ── load ───────────────────────────────────────────────────────────────────
+
+  onMount(() => {
+    (async () => {
+      const id = location.hash.slice(1);
+      const c = (id ? await getCapture(id) : await latestCapture()) ?? null;
+      if (!c) return void (missing = true);
+      img = await createImageBitmap(c.blob);
+      imgUrl = URL.createObjectURL(c.blob);
+      doc = (c.edit as Doc | undefined) ?? { layers: [], crop: null };
+      capture = c;
+      document.title = `${c.pageTitle || c.domain || 'Capture'} · Prism`;
+    })();
+  });
+
+  // Focus after the click that opened the box has finished.
+  function focusSoon(el: HTMLTextAreaElement) {
+    requestAnimationFrame(() => el.focus());
+  }
+
+  const fmtTime = (t: number) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="app">
+  <header>
+    <div class="title">
+      <img src="/icon/32.png" alt="" width="20" height="20" />
+      {#if capture}
+        <div>
+          <strong>{capture.pageTitle || capture.domain || 'Capture'}</strong>
+          <span class="muted">{capture.domain} · {fmtTime(capture.createdAt)}</span>
+        </div>
+      {/if}
+    </div>
+    <div class="actions">
+      <button class="icon" onclick={undo} disabled={!canUndo} title="Undo (⌘Z)" aria-label="Undo">
+        <svg viewBox="0 0 16 16"><path d="M5 4L2 7l3 3M2 7h8a4 4 0 0 1 0 8H7" /></svg>
+      </button>
+      <button class="icon" onclick={redo} disabled={!canRedo} title="Redo (⇧⌘Z)" aria-label="Redo">
+        <svg viewBox="0 0 16 16"><path d="M11 4l3 3-3 3M14 7H6a4 4 0 0 0 0 8h3" /></svg>
+      </button>
+      <span class="sep"></span>
+      <button class="quiet" onclick={save} title="Save PNG (⌘S)">Save</button>
+      <button class="primary" onclick={copy} title="Copy image (⌘C)">Copy <kbd>⌘C</kbd></button>
+    </div>
+  </header>
+
+  <nav class="rail" aria-label="Tools">
+    {#each TOOLS as t (t.id)}
+      <button class:on={tool === t.id} onclick={() => ((tool = t.id), t.id !== 'select' && (selectedId = null))} title="{t.label} ({t.key})" aria-label={t.label}>
+        <svg viewBox="0 0 16 16">{@html t.icon}</svg>
+      </button>
+    {/each}
+  </nav>
+
+  <main class="stage" bind:clientWidth={wrapW} bind:clientHeight={wrapH}>
+    {#if missing}
+      <p class="empty">This capture isn't here anymore.</p>
+    {:else if capture}
+      <div class="canvas" style="width:{cssW}px;height:{cssH}px">
+        <svg
+          bind:this={svg}
+          class="tool-{tool}"
+          viewBox="{view.x} {view.y} {view.width} {view.height}"
+          width={cssW}
+          height={cssH}
+          onpointerdown={onDown}
+          onpointermove={onMove}
+          onpointerup={onUp}
+          ondblclick={(e) => {
+            const hit = hitTest(doc.layers, toImage(e), 4 * px);
+            if (hit?.type === 'text') startEditing(hit);
+          }}
+          role="img"
+          aria-label="Capture"
+        >
+          <image href={imgUrl} x="0" y="0" width={capture.width} height={capture.height} />
+          <g>{@html rendered}</g>
+          {#if selected && !editing}
+            {@const b = bounds(selected)}
+            <rect class="sel" x={b.x - 4 * px} y={b.y - 4 * px} width={b.width + 8 * px} height={b.height + 8 * px} stroke-width={1.5 * px} stroke-dasharray="{4 * px} {3 * px}" />
+            {#if selected.type === 'arrow'}
+              <circle class="handle" cx={selected.a.x} cy={selected.a.y} r={5 * px} stroke-width={1.5 * px} />
+              <circle class="handle" cx={selected.b.x} cy={selected.b.y} r={5 * px} stroke-width={1.5 * px} />
+            {:else if selected.type === 'box' || selected.type === 'blur'}
+              <circle class="handle" cx={selected.box.x + selected.box.width} cy={selected.box.y + selected.box.height} r={5 * px} stroke-width={1.5 * px} />
+            {/if}
+          {/if}
+          {#if tool === 'crop'}
+            {@const c = cropDraft ?? doc.crop}
+            {#if c}
+              <path class="crop-dim" fill-rule="evenodd" d="M0 0H{full.width}V{full.height}H0Z M{c.x} {c.y}h{c.width}v{c.height}h{-c.width}Z" />
+              <rect class="crop" x={c.x} y={c.y} width={c.width} height={c.height} stroke-width={1.5 * px} />
+            {/if}
+          {/if}
+        </svg>
+        {#if editing}
+          <!-- svelte-ignore a11y_autofocus -->
+          <textarea
+            use:focusSoon
+            class="text-edit"
+            style={editorStyle(editing)}
+            bind:value={editing.text}
+            onblur={commitText}
+            autofocus
+            rows={Math.max(1, editing.text.split('\n').length)}
+            placeholder="Type…"
+          ></textarea>
+        {/if}
+      </div>
+      {#if tool === 'crop'}
+        <div class="crop-bar">
+          <span class="muted">Drag to crop</span>
+          <button class="quiet" onclick={() => ((cropDraft = null), (tool = 'select'))}>Cancel</button>
+          <button class="primary" onclick={applyCrop} disabled={!cropDraft}>Apply <kbd>↵</kbd></button>
+        </div>
+      {/if}
+      {#if zoom !== 1}<div class="zoom mono">{Math.round(zoom * 100)}%</div>{/if}
+    {/if}
+    {#if toast}<div class="toast" role="status">{toast}</div>{/if}
+  </main>
+
+  <aside class="panel">
+    <section>
+      <h2>Style</h2>
+      <div class="swatches" role="radiogroup" aria-label="Color">
+        {#each COLORS as c (c)}
+          <button class="swatch" class:on={color === c} style="--c:{c}" onclick={() => pickColor(c)} aria-label="Color {c}" role="radio" aria-checked={color === c}></button>
+        {/each}
+      </div>
+      <div class="sizes" role="radiogroup" aria-label="Size">
+        {#each SIZES as s, i (s)}
+          <button class:on={sizeIndex === i} onclick={() => pickSize(i)} role="radio" aria-checked={sizeIndex === i}>{s}</button>
+        {/each}
+      </div>
+      {#if selected}
+        <button class="quiet wide" onclick={deleteSelected}>Delete selected <kbd>⌫</kbd></button>
+      {/if}
+      {#if doc.crop}
+        <button class="quiet wide" onclick={resetCrop}>Reset crop</button>
+      {/if}
+    </section>
+
+    {#if capture}
+      <section>
+        <h2>Environment</h2>
+        <dl class="env">
+          <dt>Page</dt><dd><a href={capture.url} target="_blank" rel="noreferrer" title={capture.url}>{capture.url}</a></dd>
+          <dt>Browser</dt><dd>{capture.env.browser}</dd>
+          <dt>OS</dt><dd>{capture.env.os}</dd>
+          <dt>Viewport</dt><dd class="mono">{capture.env.viewport.join(' × ')} @{capture.env.dpr}x</dd>
+          <dt>Image</dt><dd class="mono">{capture.width} × {capture.height}</dd>
+          <dt>Captured</dt><dd>{fmtTime(capture.createdAt)}</dd>
+        </dl>
+        <button class="quiet wide" onclick={copyEnv}>Copy environment</button>
+      </section>
+    {/if}
+
+    <section class="keys">
+      <h2>Shortcuts</h2>
+      <p class="muted">⌘Z undo · ⇧⌘Z redo · ⌘C copy · ⌘S save · ⌫ delete · arrows nudge · ⌘± zoom · double-click text to edit</p>
+    </section>
+  </aside>
+</div>
+
+<style>
+  .app {
+    display: grid;
+    grid-template: 52px 1fr / 56px 1fr 280px;
+    grid-template-areas: 'head head head' 'rail stage panel';
+    height: 100vh;
+    overflow: hidden;
+  }
+  header {
+    grid-area: head;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 0 12px 0 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .title {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .title div {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.25;
+  }
+  .title strong,
+  .title span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .title strong {
+    font-weight: 600;
+  }
+  .title span {
+    font-size: 12px;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  .mono {
+    font-family: var(--mono);
+  }
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .sep {
+    width: 1px;
+    height: 20px;
+    background: var(--line);
+    margin: 0 4px;
+  }
+  button {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-weight: 500;
+    color: var(--text);
+    transition:
+      background 80ms var(--ease),
+      opacity 80ms var(--ease);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+  }
+  button:disabled {
+    opacity: 0.35;
+    cursor: default;
+  }
+  button.quiet {
+    background: var(--surface-2);
+  }
+  button.quiet:hover:not(:disabled) {
+    background: var(--line);
+  }
+  button.primary {
+    background: var(--signal);
+    color: var(--on-signal);
+  }
+  button.primary:hover:not(:disabled) {
+    opacity: 0.9;
+  }
+  button.primary kbd {
+    color: inherit;
+    opacity: 0.7;
+    border-color: currentColor;
+  }
+  button.icon {
+    width: 32px;
+    padding: 0;
+  }
+  button.icon:hover:not(:disabled) {
+    background: var(--surface-2);
+  }
+  button.wide {
+    display: flex;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 8px;
+  }
+  kbd {
+    font: 11px/1 var(--mono);
+    color: var(--muted);
+    padding: 2px 4px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+  svg {
+    width: 16px;
+    height: 16px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+
+  .rail {
+    grid-area: rail;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 0;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+  }
+  .rail button {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+  }
+  .rail button svg {
+    width: 20px;
+    height: 20px;
+  }
+  .rail button:hover {
+    background: var(--surface-2);
+  }
+  .rail button.on {
+    background: color-mix(in srgb, var(--signal) 18%, transparent);
+    color: var(--signal);
+  }
+
+  .stage {
+    grid-area: stage;
+    position: relative;
+    display: grid;
+    place-items: center;
+    overflow: auto;
+    background:
+      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted) 18%, transparent) 1px, transparent 0) 0 0 / 16px 16px,
+      var(--ink);
+  }
+  .canvas {
+    position: relative;
+    box-shadow: var(--shadow);
+    border-radius: 2px;
+  }
+  .canvas > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    stroke: none;
+    touch-action: none;
+  }
+  svg.tool-select {
+    cursor: default;
+  }
+  svg.tool-text {
+    cursor: text;
+  }
+  svg.tool-arrow,
+  svg.tool-box,
+  svg.tool-blur,
+  svg.tool-step,
+  svg.tool-pen,
+  svg.tool-crop {
+    cursor: crosshair;
+  }
+  .canvas :global(.sel) {
+    fill: none;
+    stroke: var(--signal);
+  }
+  .canvas :global(.handle) {
+    fill: #fff;
+    stroke: var(--signal);
+  }
+  .canvas :global(.crop-dim) {
+    fill: rgba(14, 14, 18, 0.6);
+  }
+  .canvas :global(.crop) {
+    fill: none;
+    stroke: #fff;
+  }
+  .text-edit {
+    position: absolute;
+    margin: 0;
+    padding: 0;
+    min-width: 40px;
+    border: 1px dashed var(--signal);
+    background: transparent;
+    font-family: Inter, system-ui, sans-serif;
+    font-weight: 600;
+    line-height: 1.25;
+    resize: none;
+    outline: none;
+    field-sizing: content;
+  }
+  .crop-bar,
+  .zoom,
+  .toast {
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+  }
+  .crop-bar {
+    bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 6px 6px 12px;
+  }
+  .zoom {
+    top: 12px;
+    padding: 2px 8px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .toast {
+    bottom: 64px;
+    padding: 8px 14px;
+    font-weight: 500;
+    animation: rise 120ms var(--ease);
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+  }
+  .empty {
+    color: var(--muted);
+  }
+
+  .panel {
+    grid-area: panel;
+    overflow-y: auto;
+    border-left: 1px solid var(--line);
+    background: var(--surface);
+  }
+  section {
+    padding: 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  h2 {
+    margin: 0 0 12px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  .swatches {
+    display: flex;
+    gap: 8px;
+  }
+  .swatch {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--c);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+  }
+  .swatch.on {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+  }
+  .sizes {
+    display: flex;
+    gap: 4px;
+    margin-top: 12px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--surface-2);
+  }
+  .sizes button {
+    flex: 1;
+    height: 28px;
+  }
+  .sizes button.on {
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  }
+  .env {
+    display: grid;
+    grid-template-columns: 72px 1fr;
+    gap: 6px 8px;
+    margin: 0;
+    font-size: 12px;
+  }
+  .env dt {
+    color: var(--muted);
+  }
+  .env dd {
+    margin: 0;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .env a {
+    color: var(--text);
+  }
+  .keys p {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
+  }
+  @media (max-width: 800px) {
+    .app {
+      grid-template: 52px 1fr auto / 56px 1fr;
+      grid-template-areas: 'head head' 'rail stage' 'panel panel';
+    }
+    .panel {
+      border-left: 0;
+      border-top: 1px solid var(--line);
+      max-height: 40vh;
+    }
+  }
+</style>
