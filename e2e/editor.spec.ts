@@ -125,3 +125,30 @@ test('edits survive a reload (stored beside the untouched original)', async ({ p
   await editor.reload();
   await expect(editor.locator('svg[role="img"] g[data-id]')).toHaveCount(1);
 });
+
+test('highlighter tints text like a marker, text still readable', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  await editor.keyboard.press('h');
+  // The white page margin at the bottom: a highlight over white becomes the marker colour.
+  await drag(editor, at(0.6, 0.86), at(0.9, 0.92));
+  await exported(editor, page);
+  const [r, g, b] = await px(page, 0.75, 0.89);
+  expect(r).toBeGreaterThan(230);
+  expect(g).toBeGreaterThan(220);
+  expect(b).toBeLessThan(170); // yellow-ish: blue channel pulled down, red and green kept
+});
+
+test('spotlight dims everything outside it and leaves the inside untouched', async ({ page, prism, context }) => {
+  const { editor, at } = await setup(page, prism, context);
+  const before = await exported(editor, page);
+  const inside0 = await px(page, 0.5, 0.5);
+  const outside0 = await px(page, 0.05, 0.95);
+  await editor.bringToFront();
+  await editor.keyboard.press('s');
+  await drag(editor, at(0.3, 0.3), at(0.7, 0.7));
+  const after = await exported(editor, page);
+  expect(after).toEqual(before);
+  expect(await px(page, 0.5, 0.5)).toEqual(inside0);
+  const outside1 = await px(page, 0.05, 0.95);
+  expect(outside1[0]!).toBeLessThan(outside0[0]! * 0.6); // clearly darker
+});

@@ -7,6 +7,7 @@
   import { isCovered } from '@/lib/redact-apply';
   import {
     COLORS,
+    MARKERS,
     bounds,
     exportPng,
     hitTest,
@@ -20,12 +21,14 @@
     type Pt,
   } from '@/editor/doc';
 
-  type Tool = 'select' | 'arrow' | 'box' | 'text' | 'blur' | 'step' | 'pen' | 'crop';
+  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'blur' | 'step' | 'pen' | 'crop';
 
   const TOOLS: { id: Tool; key: string; label: string; icon: string }[] = [
     { id: 'select', key: 'V', label: 'Select', icon: '<path d="M4 3l9 4.2-3.8 1.3L7.9 12.3z" fill="currentColor"/>' },
     { id: 'arrow', key: 'A', label: 'Arrow', icon: '<path d="M3 13L13 3M6.5 3H13v6.5"/>' },
     { id: 'box', key: 'B', label: 'Box', icon: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/>' },
+    { id: 'highlight', key: 'H', label: 'Highlighter', icon: '<path d="M9.5 2.5l4 4-6 6H3.5v-4z"/><path d="M2 14.5h12" stroke-opacity=".55"/>' },
+    { id: 'spotlight', key: 'S', label: 'Spotlight', icon: '<rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="currentColor" fill-opacity=".28" stroke="none"/><rect x="5" y="5" width="6" height="6" rx="1"/>' },
     { id: 'text', key: 'T', label: 'Text', icon: '<path d="M3 4V3h10v1M8 3v10M6 13h4"/>' },
     { id: 'blur', key: 'X', label: 'Blur', icon: '<rect x="2.5" y="2.5" width="11" height="11" rx="1.5"/><path d="M2.5 6.2h11M2.5 9.8h11M6.2 2.5v11M9.8 2.5v11" stroke-opacity=".55"/>' },
     { id: 'step', key: 'N', label: 'Step number', icon: '<circle cx="8" cy="8" r="5.5"/><path d="M7 6.2l1.3-.9V11"/>' },
@@ -47,6 +50,7 @@
 
   let tool = $state<Tool>('select');
   let color = $state(COLORS[0]!);
+  let marker = $state(MARKERS[0]!); // highlighter ink, separate from the pen colour
   let sizeIndex = $state(1);
   let selectedId = $state<string | null>(null);
 
@@ -75,7 +79,9 @@
   const px = $derived(view.width / cssW); // image pixels per screen pixel, for handle sizes
 
   const selected = $derived(doc.layers.find((l) => l.id === selectedId) ?? null);
-  const rendered = $derived(layersSvg(draft ? [...doc.layers.filter((l) => l.id !== editing?.id), draft] : doc.layers.filter((l) => l.id !== editing?.id)));
+  const rendered = $derived(
+    layersSvg(draft ? [...doc.layers.filter((l) => l.id !== editing?.id), draft] : doc.layers.filter((l) => l.id !== editing?.id), full),
+  );
 
   // ── history ────────────────────────────────────────────────────────────────
 
@@ -200,7 +206,7 @@
       if (Math.hypot(p.x - l.a.x, p.y - l.a.y) <= r) return 'a';
       if (Math.hypot(p.x - l.b.x, p.y - l.b.y) <= r) return 'b';
     }
-    if (l.type === 'box' || l.type === 'blur') {
+    if (l.type === 'box' || l.type === 'blur' || l.type === 'highlight' || l.type === 'spotlight') {
       if (Math.hypot(p.x - (l.box.x + l.box.width), p.y - (l.box.y + l.box.height)) <= r) return 'br';
     }
     return null;
@@ -270,13 +276,15 @@
     if (gesture.kind === 'handle') {
       const o = gesture.original;
       const next: Layer =
-        o.type === 'arrow' ? { ...o, [gesture.which]: p } : o.type === 'box' || o.type === 'blur' ? { ...o, box: normBox({ x: o.box.x, y: o.box.y }, p) } : o;
+        o.type === 'arrow' ? { ...o, [gesture.which]: p } : 'box' in o ? { ...o, box: normBox({ x: o.box.x, y: o.box.y }, p) } : o;
       doc.layers = doc.layers.map((l) => (l.id === next.id ? next : l));
       return;
     }
     const s = gesture.start;
     if (tool === 'arrow') draft = { id: draft?.id ?? uid(), type: 'arrow', a: s, b: p, color, stroke };
     if (tool === 'box') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color, stroke };
+    if (tool === 'highlight') draft = { id: draft?.id ?? uid(), type: 'highlight', box: normBox(s, p), color: marker, stroke: 0 };
+    if (tool === 'spotlight') draft = { id: draft?.id ?? uid(), type: 'spotlight', box: clampBox(normBox(s, p)), color: '', stroke: 0 };
     if (tool === 'blur') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color: '#6B8AFF', stroke: 1.5 * px };
     if (tool === 'pen' && draft?.type === 'pen') draft = { ...draft, points: [...draft.points, p] };
     if (tool === 'crop') cropDraft = clampBox(normBox(s, p));
@@ -302,7 +310,7 @@
     if (!d) return;
     const tiny = 4 * px;
     if (d.type === 'arrow' && Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) < tiny * 2) return;
-    if (d.type === 'box' && (d.box.width < tiny || d.box.height < tiny)) return;
+    if ((d.type === 'box' || d.type === 'highlight' || d.type === 'spotlight') && (d.box.width < tiny || d.box.height < tiny)) return;
     if (d.type === 'pen' && d.points.length < 2) return;
     if (tool === 'blur' && d.type === 'box') {
       const box = clampBox(d.box);
@@ -365,8 +373,15 @@
 
   function pickColor(c: string) {
     color = c;
-    if (selected && selected.type !== 'blur') replaceLayer({ ...selected, color: c } as Layer);
+    if (selected && !['blur', 'highlight', 'spotlight'].includes(selected.type)) replaceLayer({ ...selected, color: c } as Layer);
   }
+
+  function pickMarker(c: string) {
+    marker = c;
+    if (selected?.type === 'highlight') replaceLayer({ ...selected, color: c });
+  }
+
+  const styleFor = $derived(selected?.type ?? tool);
 
   function pickSize(i: number) {
     sizeIndex = i;
@@ -374,7 +389,7 @@
     const s = [2, 4, 7][i]! * unit;
     if (selected.type === 'text') replaceLayer({ ...selected, size: [14, 18, 26][i]! * unit });
     else if (selected.type === 'step') replaceLayer({ ...selected, r: [11, 14, 18][i]! * unit });
-    else if (selected.type !== 'blur') replaceLayer({ ...selected, stroke: s } as Layer);
+    else if (!['blur', 'highlight', 'spotlight'].includes(selected.type)) replaceLayer({ ...selected, stroke: s } as Layer);
   }
 
   function deleteSelected() {
@@ -624,16 +639,27 @@
   <aside class="panel">
     <section>
       <h2>Style</h2>
-      <div class="swatches" role="radiogroup" aria-label="Color">
-        {#each COLORS as c (c)}
-          <button class="swatch" class:on={color === c} style="--c:{c}" onclick={() => pickColor(c)} aria-label="Color {c}" role="radio" aria-checked={color === c}></button>
-        {/each}
-      </div>
-      <div class="sizes" role="radiogroup" aria-label="Size">
-        {#each SIZES as s, i (s)}
-          <button class:on={sizeIndex === i} onclick={() => pickSize(i)} role="radio" aria-checked={sizeIndex === i}>{s}</button>
-        {/each}
-      </div>
+      {#if styleFor === 'spotlight'}
+        <p class="muted small">Drag over what matters. Everything outside your spotlights is dimmed.</p>
+      {:else if styleFor === 'highlight'}
+        <div class="swatches" role="radiogroup" aria-label="Marker color">
+          {#each MARKERS as c (c)}
+            <button class="swatch" class:on={marker === c} style="--c:{c}" onclick={() => pickMarker(c)} aria-label="Marker {c}" role="radio" aria-checked={marker === c}></button>
+          {/each}
+        </div>
+        <p class="muted small hint">Drag over text like a marker pen. The text stays readable.</p>
+      {:else}
+        <div class="swatches" role="radiogroup" aria-label="Color">
+          {#each COLORS as c (c)}
+            <button class="swatch" class:on={color === c} style="--c:{c}" onclick={() => pickColor(c)} aria-label="Color {c}" role="radio" aria-checked={color === c}></button>
+          {/each}
+        </div>
+        <div class="sizes" role="radiogroup" aria-label="Size">
+          {#each SIZES as s, i (s)}
+            <button class:on={sizeIndex === i} onclick={() => pickSize(i)} role="radio" aria-checked={sizeIndex === i}>{s}</button>
+          {/each}
+        </div>
+      {/if}
       {#if selected}
         <button class="quiet wide" onclick={deleteSelected}>Delete selected <kbd>⌫</kbd></button>
       {/if}
@@ -926,6 +952,8 @@
   }
   svg.tool-arrow,
   svg.tool-box,
+  svg.tool-highlight,
+  svg.tool-spotlight,
   svg.tool-blur,
   svg.tool-step,
   svg.tool-pen,

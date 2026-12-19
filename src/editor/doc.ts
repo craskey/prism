@@ -12,11 +12,16 @@ export type Layer =
   | (Base & { type: 'text'; at: Pt; text: string; size: number })
   | (Base & { type: 'blur'; box: Box; patch: string })
   | (Base & { type: 'step'; at: Pt; r: number })
-  | (Base & { type: 'pen'; points: Pt[] });
+  | (Base & { type: 'pen'; points: Pt[] })
+  | (Base & { type: 'highlight'; box: Box }) // marker behind text
+  | (Base & { type: 'spotlight'; box: Box }); // everything outside all spotlights is dimmed
 
 export type Doc = { layers: Layer[]; crop: Box | null };
 
 export const COLORS = ['#FF3B30', '#FFB020', '#3DF5B0', '#6B8AFF', '#ECECF1', '#0E0E12'];
+// Marker inks: light enough that text stays readable through them.
+export const MARKERS = ['#FFE500', '#7CFFB2', '#FF8AD8', '#8FD3FF'];
+const SPOTLIGHT_DIM = 'rgba(14,14,18,0.6)';
 
 export const uid = () => crypto.randomUUID().slice(0, 8);
 
@@ -53,31 +58,53 @@ function arrowSvg(l: Extract<Layer, { type: 'arrow' }>) {
 // Light text gets a dark halo and dark text a light one, so labels read on any background.
 const halo = (color: string) => (['#ECECF1', '#FFB020', '#3DF5B0'].includes(color) ? '#0E0E12' : '#FFFFFF');
 
-export function layersSvg(layers: Layer[]): string {
+// Paint order: content-like layers first (blurs and markers belong to the picture), then the
+// spotlight dimming over all of that, then ink (arrows, boxes, text, steps, pen) on top, so an arrow
+// can point from the dark into the light.
+const CONTENT = new Set(['blur', 'highlight']);
+
+export function layersSvg(layers: Layer[], size: { width: number; height: number }): string {
   const steps = stepNumbers(layers);
-  return layers
-    .map((l) => {
-      switch (l.type) {
-        case 'arrow':
-          return arrowSvg(l);
-        case 'box':
-          return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${l.stroke}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}"/>`;
-        case 'blur':
-          return `<image data-id="${l.id}" href="${l.patch}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`;
-        case 'step': {
-          const n = steps.get(l.id)!;
-          return `<g data-id="${l.id}"><circle cx="${l.at.x}" cy="${l.at.y}" r="${l.r}" fill="${l.color}" stroke="#FFFFFF" stroke-width="${l.r * 0.12}"/><text x="${l.at.x}" y="${l.at.y}" fill="${halo(l.color) === '#FFFFFF' ? '#FFFFFF' : '#0E0E12'}" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.r * 1.1}" text-anchor="middle" dominant-baseline="central">${n}</text></g>`;
-        }
-        case 'pen':
-          return `<polyline data-id="${l.id}" points="${l.points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}" stroke-linecap="round" stroke-linejoin="round"/>`;
-        case 'text': {
-          const lines = l.text.split('\n');
-          const tspans = lines.map((line, i) => `<tspan x="${l.at.x}" dy="${i === 0 ? 0 : l.size * 1.25}">${esc(line) || ' '}</tspan>`).join('');
-          return `<text data-id="${l.id}" x="${l.at.x}" y="${l.at.y}" fill="${l.color}" stroke="${halo(l.color)}" stroke-width="${l.size * 0.16}" paint-order="stroke" stroke-linejoin="round" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.size}" dominant-baseline="hanging">${tspans}</text>`;
-        }
-      }
-    })
-    .join('');
+  const spots = layers.filter((l) => l.type === 'spotlight');
+  const content = layers.filter((l) => CONTENT.has(l.type));
+  const ink = layers.filter((l) => l.type !== 'spotlight' && !CONTENT.has(l.type));
+  const draw = (list: Layer[]) => list.map((l) => one(l, steps)).join('');
+
+  let out = draw(content);
+  if (spots.length) {
+    // A mask handles overlapping spotlights cleanly (an even-odd path would re-dim the overlap).
+    const holes = spots.map((l) => `<rect x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${Math.min(l.box.width, l.box.height) * 0.04}" fill="#000"/>`).join('');
+    out += `<mask id="prism-spot" maskUnits="userSpaceOnUse" x="0" y="0" width="${size.width}" height="${size.height}"><rect width="${size.width}" height="${size.height}" fill="#fff"/>${holes}</mask>`;
+    out += `<rect width="${size.width}" height="${size.height}" fill="${SPOTLIGHT_DIM}" mask="url(#prism-spot)"/>`;
+    out += spots.map((l) => `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" fill="none"/>`).join('');
+  }
+  return out + draw(ink);
+}
+
+function one(l: Layer, steps: Map<string, number>): string {
+  switch (l.type) {
+    case 'highlight':
+      return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${l.box.height * 0.12}" fill="${l.color}" fill-opacity="0.5" style="mix-blend-mode:multiply"/>`;
+    case 'arrow':
+      return arrowSvg(l);
+    case 'box':
+      return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${l.stroke}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}"/>`;
+    case 'blur':
+      return `<image data-id="${l.id}" href="${l.patch}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" preserveAspectRatio="none" style="image-rendering:pixelated"/>`;
+    case 'step': {
+      const n = steps.get(l.id)!;
+      return `<g data-id="${l.id}"><circle cx="${l.at.x}" cy="${l.at.y}" r="${l.r}" fill="${l.color}" stroke="#FFFFFF" stroke-width="${l.r * 0.12}"/><text x="${l.at.x}" y="${l.at.y}" fill="${halo(l.color) === '#FFFFFF' ? '#FFFFFF' : '#0E0E12'}" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.r * 1.1}" text-anchor="middle" dominant-baseline="central">${n}</text></g>`;
+    }
+    case 'pen':
+      return `<polyline data-id="${l.id}" points="${l.points.map((p) => `${p.x},${p.y}`).join(' ')}" fill="none" stroke="${l.color}" stroke-width="${l.stroke}" stroke-linecap="round" stroke-linejoin="round"/>`;
+    case 'text': {
+      const lines = l.text.split('\n');
+      const tspans = lines.map((line, i) => `<tspan x="${l.at.x}" dy="${i === 0 ? 0 : l.size * 1.25}">${esc(line) || ' '}</tspan>`).join('');
+      return `<text data-id="${l.id}" x="${l.at.x}" y="${l.at.y}" fill="${l.color}" stroke="${halo(l.color)}" stroke-width="${l.size * 0.16}" paint-order="stroke" stroke-linejoin="round" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="${l.size}" dominant-baseline="hanging">${tspans}</text>`;
+    }
+    default:
+      return '';
+  }
 }
 
 // Bounding box used for selection outlines and moving.
@@ -87,6 +114,8 @@ export function bounds(l: Layer): Box {
       return normBox(l.a, l.b);
     case 'box':
     case 'blur':
+    case 'highlight':
+    case 'spotlight':
       return l.box;
     case 'step':
       return { x: l.at.x - l.r, y: l.at.y - l.r, width: l.r * 2, height: l.r * 2 };
@@ -123,7 +152,9 @@ export function hitTest(layers: Layer[], p: Pt, tol: number): Layer | null {
       case 'pen':
         for (let j = 1; j < l.points.length; j++) if (distToSegment(p, l.points[j - 1]!, l.points[j]!) <= t) return l;
         break;
-      case 'box': {
+      case 'box':
+      case 'spotlight': {
+        // Hit near the edge only, so what's inside stays clickable (text, other annotations).
         const { x, y, width: w, height: h } = l.box;
         const inside = p.x >= x - t && p.x <= x + w + t && p.y >= y - t && p.y <= y + h + t;
         const innerHole = p.x > x + t && p.x < x + w - t && p.y > y + t && p.y < y + h - t;
@@ -146,6 +177,8 @@ export function moved(l: Layer, dx: number, dy: number): Layer {
       return { ...l, a: m(l.a), b: m(l.b) };
     case 'box':
     case 'blur':
+    case 'highlight':
+    case 'spotlight':
       return { ...l, box: { ...l.box, x: l.box.x + dx, y: l.box.y + dy } };
     case 'step':
     case 'text':
@@ -162,7 +195,7 @@ export async function exportPng(img: ImageBitmap, doc: Doc): Promise<Blob> {
   const ctx = canvas.getContext('2d')!;
   ctx.drawImage(img, -crop.x, -crop.y);
   if (doc.layers.length) {
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${img.width}" height="${img.height}" viewBox="0 0 ${img.width} ${img.height}">${layersSvg(doc.layers)}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${img.width}" height="${img.height}" viewBox="0 0 ${img.width} ${img.height}">${layersSvg(doc.layers, img)}</svg>`;
     const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
     try {
       const el = new Image();
