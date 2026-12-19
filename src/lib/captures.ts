@@ -20,6 +20,8 @@ export type CaptureMeta = {
   env: Env;
   // Image pixels per CSS pixel, measured from the captured bitmap (not devicePixelRatio).
   scale: number;
+  // First heading inside the captured region, read from the page: the default name.
+  heading?: string;
 };
 
 // Editor state, stored beside the untouched original (SPEC §5.3: non-destructive).
@@ -32,6 +34,8 @@ export type Capture = CaptureMeta & {
   width: number;
   height: number;
   blob: Blob;
+  // A name you gave it; wins over the heading and the page title.
+  title?: string;
   // Small preview for the Library grid; re-rendered when edits change.
   thumb?: Blob;
   // Text read from the image (SPEC §11). Undefined until OCR has run; '' when there is none.
@@ -116,6 +120,8 @@ export async function listCaptures(): Promise<Capture[]> {
 }
 
 export const setOcr = (id: string, ocrText: string, ocrLines: OcrLines) => update(id, { ocrText, ocrLines });
+// An empty name goes back to the default (heading, then page title).
+export const setTitle = (id: string, title: string) => update(id, { title: title.trim() || undefined });
 export const setThumb = (id: string, thumb: Blob) => update(id, { thumb });
 export const restoreCapture = (id: string) => update(id, { deletedAt: undefined });
 export const deleteForever = (id: string) => run('readwrite', (s) => s.delete(id));
@@ -147,10 +153,23 @@ export async function imageScale(blob: Blob): Promise<number> {
   return 1;
 }
 
-// Readable name without AI: the page title minus a trailing " – Site" suffix.
-export function displayTitle(c: Pick<Capture, 'pageTitle' | 'domain'>) {
+// A capture's name: yours if you gave one, else the first heading it shows, else the page title
+// minus a trailing " – Site" suffix.
+export function displayTitle(c: Pick<Capture, 'pageTitle' | 'domain'> & { title?: string; heading?: string }) {
+  if (c.title) return c.title;
+  if (c.heading) return c.heading;
   const t = c.pageTitle.split(/\s+[|–—-]\s+(?=[^|–—-]+$)/)[0]?.trim();
   return t || c.domain || 'Untitled capture';
+}
+
+// File name for downloads: the capture's name, made safe for every OS.
+export function fileName(c: Parameters<typeof displayTitle>[0]) {
+  const base = displayTitle(c)
+    .replace(/[\\/:*?"<>|\x00-\x1f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 100);
+  return `${base || 'Prism capture'}.png`;
 }
 
 export const getCapture = (id: string) => run<Capture | undefined>('readonly', (s) => s.get(id));

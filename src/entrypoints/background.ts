@@ -1,7 +1,8 @@
 import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
-import { getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { fileName, getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { saveImage } from '@/lib/download';
 import { applyAutoRedact } from '@/lib/redact-apply';
 import { toImage, type Sensitive } from '@/lib/redact';
 import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
@@ -129,6 +130,10 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return trashCapture(msg.id);
     case 'index':
       return indexCaptures();
+    case 'download': {
+      const c = await getCapture(msg.id);
+      return saveImage(msg.dataUrl, c ? fileName(c) : 'Prism capture.png');
+    }
     case 'menu-capture': {
       // The menu has closed; capture the tab it was opened over.
       const [active] = await browser.tabs.query({ active: true, currentWindow: true });

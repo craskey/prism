@@ -8,6 +8,7 @@ import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
 import { forClipboard } from '@/lib/prefs';
+import { findHeading } from '@/lib/heading';
 import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
 
 declare global {
@@ -53,7 +54,7 @@ function env(): Env {
   return { browser: browserName, os: uad?.platform || navigator.platform, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio };
 }
 
-const meta = (kind: CaptureKind, scale: number): CaptureMeta => ({ kind, url: location.href, pageTitle: document.title, env: env(), scale });
+const meta = (kind: CaptureKind, scale: number, heading?: string): CaptureMeta => ({ kind, url: location.href, pageTitle: document.title, env: env(), scale, heading });
 
 function base64ToBlob(dataUrl: string): Blob {
   // No fetch(): page CSP can block data: URLs, but decoding by hand is never blocked.
@@ -203,9 +204,10 @@ function mount() {
 
   // One path for every capture. With secrets on screen, Prism saves first so the clipboard gets the
   // version with them hidden; otherwise the original is copied at once and saved alongside.
-  function deliver(kind: CaptureKind, original: Promise<Blob>, sensitive: Promise<Sensitive[]>, t0: number, detail = '') {
+  // `heading` is read now, synchronously: the page under the frozen frame is still as captured.
+  function deliver(kind: CaptureKind, original: Promise<Blob>, sensitive: Promise<Sensitive[]>, t0: number, detail = '', heading?: string) {
     const save = Promise.all([original, sensitive]).then(async ([b, sens]) =>
-      send<Saved>({ to: 'bg', type: 'save', dataUrl: await blobToDataUrl(b), meta: meta(kind, scale), sensitive: sens }),
+      send<Saved>({ to: 'bg', type: 'save', dataUrl: await blobToDataUrl(b), meta: meta(kind, scale, heading), sensitive: sens }),
     );
     const toCopy = Promise.all([original, sensitive]).then(([b, sens]) =>
       sens.some((x) => AUTO_BLUR.includes(x.kind)) ? save.then((sv) => base64ToBlob(sv.dataUrl)) : b,
@@ -229,7 +231,7 @@ function mount() {
     const blob = crop(r);
     close();
     if (kind === 'area') void browser.storage.local.set({ [LAST_AREA_KEY]: { ...r, viewportWidth: innerWidth } });
-    deliver(kind, blob, inRegion(r), t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`);
+    deliver(kind, blob, inRegion(r), t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`, findHeading(r, document));
   }
 
   function captureVisible() {
@@ -249,7 +251,9 @@ function mount() {
     (async () => {
       try {
         const kind = target === 'box' ? 'scroll' : 'full-page';
-        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta(kind, scale), target });
+        // The whole page or box is in the picture, so its first heading names it.
+        const heading = findHeading(undefined, target === 'box' && scrollBox ? scrollBox : document);
+        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta(kind, scale, heading), target });
         if (saved.error) throw new Error(saved.error);
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;
@@ -290,7 +294,7 @@ function mount() {
     scale = bmp.width / innerWidth;
     bmp.close();
     found = Promise.resolve(scanDocument(host, viewport()));
-    deliver('delayed', Promise.resolve(base64ToBlob(dataUrl)), inRegion(viewport()), t0, `${seconds}s`);
+    deliver('delayed', Promise.resolve(base64ToBlob(dataUrl)), inRegion(viewport()), t0, `${seconds}s`, findHeading(viewport()));
   }
 
   async function repeatOn(dataUrl: string) {
@@ -302,7 +306,7 @@ function mount() {
     const stored = (await browser.storage.local.get(LAST_AREA_KEY))[LAST_AREA_KEY] as (Rect & { viewportWidth: number }) | undefined;
     const r = stored && stored.viewportWidth === innerWidth ? stored : viewport();
     const t0 = performance.now();
-    deliver('repeat', crop(r), inRegion(r), t0, stored ? 'last area' : 'no last area, visible');
+    deliver('repeat', crop(r), inRegion(r), t0, stored ? 'last area' : 'no last area, visible', findHeading(r));
   }
 
   function shutter() {
@@ -613,13 +617,7 @@ function mount() {
         status.innerHTML = `<b>${c.ok ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>`;
       }
       if (t === 'edit') void send({ to: 'bg', type: 'open-capture', id });
-      if (t === 'save') {
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `prism-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.png`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-      }
+      if (t === 'save') void send({ to: 'bg', type: 'download', id, dataUrl });
       if (t === 'more') menu.hidden = !menu.hidden;
       if (t === 'env') {
         const v = env();

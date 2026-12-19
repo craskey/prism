@@ -5,6 +5,8 @@
     TRASH_DAYS,
     deleteForever,
     displayTitle,
+    fileName,
+    setTitle,
     listCaptures,
     imageScale,
     restoreCapture,
@@ -13,7 +15,8 @@
     type Capture,
   } from '@/lib/captures';
   import { exportPng, type Doc } from '@/editor/doc';
-  import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
+  import { cleanFolder, forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
+  import { saveImage } from '@/lib/download';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
   type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
@@ -85,7 +88,42 @@
     selectedId = null;
   }
 
-  const selectedIndex = $derived(shown.findIndex((c) => c.id === selectedId));
+  // ── grouping: by date (Today, Yesterday…) or by site; remembered ───────────
+
+  let groupBy = $state<'date' | 'site'>('date');
+  void getPrefs().then((p) => (groupBy = p.libraryGroup));
+  function setGroupBy(g: 'date' | 'site') {
+    groupBy = g;
+    void setPrefs({ libraryGroup: g });
+  }
+
+  const DAY = 86_400_000;
+  function dateGroup(t: number) {
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    if (t >= today) return 'Today';
+    if (t >= today - DAY) return 'Yesterday';
+    if (t >= today - 6 * DAY) return 'Last 7 days';
+    if (t >= new Date(now.getFullYear(), now.getMonth(), 1).getTime()) return 'Earlier this month';
+    return new Date(t).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  }
+
+  // Search results keep their ranking and Trash its order, so neither is grouped. A site view
+  // is already one site, so it groups by date.
+  const grouped = $derived.by(() => {
+    if (query.trim() || view.kind === 'trash') return [{ label: '', items: shown }];
+    const by = view.kind === 'site' ? 'date' : groupBy;
+    const groups = new Map<string, Capture[]>();
+    for (const c of shown) {
+      const key = by === 'date' ? dateGroup(c.createdAt) : c.domain || (c.kind === 'pasted' ? 'Pasted' : 'Other');
+      (groups.get(key) ?? groups.set(key, []).get(key)!).push(c);
+    }
+    return [...groups].map(([label, items]) => ({ label, items }));
+  });
+
+  // Keyboard order follows what's on screen (site grouping reorders).
+  const ordered = $derived(grouped.flatMap((g) => g.items));
+  const selectedIndex = $derived(ordered.findIndex((c) => c.id === selectedId));
   const preview = $derived(captures.find((c) => c.id === previewId) ?? null);
 
   async function refresh() {
@@ -123,10 +161,10 @@
   const edit = (c: Capture) => window.open(browser.runtime.getURL(`/editor.html#${c.id}`), '_blank');
 
   async function toTrash(c: Capture) {
-    const i = shown.indexOf(c);
+    const i = ordered.indexOf(c);
     await trashCapture(c.id);
     await refresh();
-    selectedId = shown[Math.min(i, shown.length - 1)]?.id ?? null;
+    selectedId = ordered[Math.min(i, ordered.length - 1)]?.id ?? null;
     flash('Moved to Trash.');
   }
 
@@ -230,7 +268,7 @@
   }
 
   async function select(i: number) {
-    const c = shown[Math.max(0, Math.min(shown.length - 1, i))];
+    const c = ordered[Math.max(0, Math.min(ordered.length - 1, i))];
     if (!c) return;
     selectedId = c.id;
     if (previewId) void openPreview(c);
@@ -239,10 +277,40 @@
   }
 
   function columns() {
-    const first = gridEl?.querySelector<HTMLElement>('.card');
-    if (!gridEl || !first) return 1;
-    return Math.max(1, Math.round(gridEl.clientWidth / (first.offsetWidth + 16)));
+    const grid = gridEl?.querySelector<HTMLElement>('.grid');
+    const first = grid?.querySelector<HTMLElement>('.card');
+    if (!grid || !first) return 1;
+    return Math.max(1, Math.round((grid.clientWidth + 16) / (first.offsetWidth + 16)));
   }
+
+  // ── rename and save ────────────────────────────────────────────────────────
+
+  let renamingId = $state<string | null>(null);
+  let nameDraft = $state('');
+
+  function startRename(c: Capture) {
+    selectedId = c.id;
+    nameDraft = displayTitle(c);
+    renamingId = c.id;
+  }
+
+  async function finishRename(keep: boolean) {
+    const id = renamingId;
+    renamingId = null;
+    const c = captures.find((x) => x.id === id);
+    if (!c || !keep || nameDraft.trim() === displayTitle(c)) return;
+    await setTitle(c.id, nameDraft);
+    await refresh();
+  }
+
+  async function save(c: Capture) {
+    await saveImage(await rendered(c), fileName(c));
+    flash(`Saved as “${fileName(c)}”.`);
+  }
+
+  let saveFolder = $state('');
+  let saveAsk = $state(false);
+  void getPrefs().then((p) => ((saveFolder = p.saveFolder), (saveAsk = p.saveAsk)));
 
   // ── bring images in: paste (⌘V) or drop files ──────────────────────────────
 
@@ -304,8 +372,10 @@
       }
       return;
     }
-    const c = shown[selectedIndex];
+    if (renamingId) return; // the name field handles its own keys
+    const c = ordered[selectedIndex];
     const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key === 's' && c && view.kind !== 'trash') return void (e.preventDefault(), save(c));
     if (e.key === '/' || (mod && e.key === 'k')) return void (e.preventDefault(), searchEl?.focus());
     if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && c) return void (e.preventDefault(), copyText(c));
     if (mod && e.key === 'c' && previewId && pvSel) {
@@ -325,6 +395,7 @@
     if (e.key === 'e' || e.key === 'Enter') return void edit(c);
     if (e.key === 'Backspace' || e.key === 'Delete') return void (view.kind === 'trash' ? removeForever(c) : toTrash(c));
     if (e.key === 'r' && view.kind === 'trash') return void restore(c);
+    if (e.key === 'r') return void (e.preventDefault(), startRename(c));
   }
 
   // ── formatting ─────────────────────────────────────────────────────────────
@@ -410,6 +481,27 @@
               <small class="muted">Retina captures paste at the size you saw them, not twice as big. Save and the Library keep full resolution.</small>
             </span>
           </label>
+          <div class="save-to">
+            <strong>Save to</strong>
+            <label class="folder">
+              <span class="muted">Downloads/</span>
+              <input
+                bind:value={saveFolder}
+                placeholder="(Downloads itself)"
+                aria-label="Subfolder of Downloads"
+                onkeydown={(e) => e.stopPropagation()}
+                onchange={() => {
+                  saveFolder = cleanFolder(saveFolder);
+                  void setPrefs({ saveFolder });
+                }}
+              />
+            </label>
+            <label class="toggle">
+              <input type="checkbox" bind:checked={saveAsk} onchange={() => setPrefs({ saveAsk })} />
+              <span><small>Ask where to save each time (lets you pick any folder)</small></span>
+            </label>
+            <small class="muted">Saving is optional; everything stays in your Library.</small>
+          </div>
           <button class="link" onclick={() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })}>Change keyboard shortcuts ↗</button>
         </div>
       {/if}
@@ -427,6 +519,13 @@
         <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
         <kbd>/</kbd>
       </label>
+      {#if view.kind === 'all' && !query.trim()}
+        <div class="group-by" role="radiogroup" aria-label="Group by">
+          <span class="muted">Group by</span>
+          <button class:on={groupBy === 'date'} onclick={() => setGroupBy('date')} role="radio" aria-checked={groupBy === 'date'}>Date</button>
+          <button class:on={groupBy === 'site'} onclick={() => setGroupBy('site')} role="radio" aria-checked={groupBy === 'site'}>Site</button>
+        </div>
+      {/if}
       <div class="status">
         {#if reading}<span class="muted reading"><i></i>Reading text in {reading} capture{reading === 1 ? '' : 's'}…</span>{/if}
         {#if view.kind === 'trash' && trash.length}
@@ -454,8 +553,11 @@
         {/if}
       </div>
     {:else}
-      <div class="grid" bind:this={gridEl} aria-label="Captures" role="listbox" tabindex="-1">
-        {#each shown as c (c.id)}
+      <div class="list" bind:this={gridEl} aria-label="Captures" role="listbox" tabindex="-1">
+        {#each grouped as g (g.label)}
+        {#if g.label}<h3 class="group">{g.label} <span class="count">{g.items.length}</span></h3>{/if}
+        <div class="grid">
+        {#each g.items as c (c.id)}
           <div
             class="card"
             class:selected={c.id === selectedId}
@@ -488,7 +590,25 @@
               </div>
             </div>
             <div class="meta">
-              <strong title={displayTitle(c)}>{displayTitle(c)}</strong>
+              {#if renamingId === c.id}
+                <!-- svelte-ignore a11y_autofocus -->
+                <input
+                  class="rename"
+                  bind:value={nameDraft}
+                  autofocus
+                  aria-label="Name"
+                  onclick={(e) => e.stopPropagation()}
+                  onkeydown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') finishRename(true);
+                    if (e.key === 'Escape') finishRename(false);
+                  }}
+                  onblur={() => finishRename(true)}
+                />
+              {:else}
+                <!-- svelte-ignore a11y_no_static_element_interactions -->
+                <strong title="{displayTitle(c)} · double-click or R to rename" ondblclick={(e) => (e.stopPropagation(), view.kind !== 'trash' && startRename(c))}>{displayTitle(c)}</strong>
+              {/if}
               <span class="muted">
                 <img class="fav" src={favicon(c.url)} alt="" width="14" height="14" />
                 <span class="name">{c.domain || (c.kind === 'pasted' ? 'Pasted' : 'page')}</span>
@@ -496,6 +616,8 @@
               </span>
             </div>
           </div>
+        {/each}
+        </div>
         {/each}
       </div>
     {/if}
@@ -537,6 +659,7 @@
             <button class="quiet" onclick={() => copyText(preview)}>Copy text <kbd>⇧⌘C</kbd></button>
           {/if}
           <button class="quiet" onclick={() => copy(preview)}>Copy image</button>
+          <button class="quiet" onclick={() => save(preview)}>Save <kbd>⌘S</kbd></button>
           <button class="primary" onclick={() => edit(preview)}>Edit <kbd>E</kbd></button>
         </div>
       </figcaption>
@@ -787,13 +910,95 @@
   }
 
   /* Grid */
+  .list {
+    padding: 8px 24px 24px;
+    overflow-y: auto;
+    outline: none;
+  }
+  .group {
+    position: sticky;
+    top: -8px;
+    z-index: 2;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0 -24px;
+    padding: 16px 24px 10px;
+    background: color-mix(in srgb, var(--ink) 92%, transparent);
+    backdrop-filter: blur(6px);
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .group .count {
+    margin-left: 0;
+  }
   .grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
     gap: 16px;
-    padding: 24px;
-    overflow-y: auto;
+    padding-top: 8px;
     align-content: start;
+  }
+  .group-by {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border-radius: 8px;
+    background: var(--surface-2);
+    font-size: 12px;
+  }
+  .group-by > span {
+    padding: 0 8px 0 6px;
+  }
+  .group-by button {
+    height: 26px;
+    padding: 0 10px;
+    border-radius: 6px;
+  }
+  .group-by button.on {
+    background: var(--surface);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+  .rename {
+    font: inherit;
+    font-weight: 500;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--signal);
+    border-radius: 4px;
+    padding: 0 4px;
+    margin-left: -5px;
+    outline: none;
+    min-width: 0;
+  }
+  .save-to {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .save-to strong {
+    font-weight: 500;
+  }
+  .folder {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 0 8px;
+    height: 30px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .folder:focus-within {
+    border-color: var(--signal);
+  }
+  .folder input {
+    all: unset;
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
   }
   .card {
     border-radius: 10px;

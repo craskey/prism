@@ -7,10 +7,23 @@ export type Prefs = {
   // Copies go out at screen size; the full-resolution original stays in the Library and in Save.
   copyAtScreenSize: boolean;
   editor: EditorPrefs | null;
+  // Saving is optional (the Library is home). Chrome lets extensions write only inside Downloads,
+  // so the location is a subfolder there, or "ask" to pick any folder each time.
+  saveFolder: string; // '' = Downloads itself
+  saveAsk: boolean;
+  libraryGroup: 'date' | 'site';
 };
 
 const KEY = 'prefs';
-const DEFAULTS: Prefs = { copyAtScreenSize: true, editor: null };
+const DEFAULTS: Prefs = { copyAtScreenSize: true, editor: null, saveFolder: '', saveAsk: false, libraryGroup: 'date' };
+
+// A subfolder name Chrome will accept: no traversal, no characters Windows or macOS reject.
+export const cleanFolder = (s: string) =>
+  s
+    .split(/[\\/]+/)
+    .map((p) => p.replace(/[:*?"<>|\x00-\x1f]/g, '').trim())
+    .filter((p) => p && p !== '.' && p !== '..')
+    .join('/');
 
 export async function getPrefs(): Promise<Prefs> {
   const v = (await browser.storage.local.get(KEY))[KEY] as Partial<Prefs> | undefined;

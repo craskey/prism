@@ -32,6 +32,7 @@ export type ToBackground =
   | { to: 'bg'; type: 'index' } // OCR any capture that hasn't been read yet
   | { to: 'bg'; type: 'open-library' }
   | { to: 'bg'; type: 'menu-capture'; mode: 'area' | 'visible' | 'full' } // from the toolbar menu
+  | { to: 'bg'; type: 'download'; id: string; dataUrl: string } // thumbnail Save, named after the capture
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
 
 // Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already hidden.

@@ -16,6 +16,7 @@ export default defineConfig({
       'unlimitedStorage',
       'clipboardWrite',
       'contextMenus',
+      'downloads',
       'favicon',
     ],
     // OCR runs Tesseract compiled to WebAssembly, bundled with the extension (SPEC §12: offline).

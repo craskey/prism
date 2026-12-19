@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
+  import { displayTitle, fileName, getCapture, latestCapture, makeThumb, saveEdit, setTitle, type Capture } from '@/lib/captures';
+  import { saveImage } from '@/lib/download';
   import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
   import { AUTO_BLUR, type Sensitive } from '@/lib/redact';
@@ -466,13 +467,28 @@
     if (!img || !capture) return;
     if (pendingSecrets.length && !force) return void (gate = 'save');
     gate = null;
-    const blob = await exportPng(img, $state.snapshot(doc) as Doc);
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `prism-${capture.domain || 'capture'}-${new Date(capture.createdAt).toISOString().slice(0, 19).replace(/[T:]/g, '-')}.png`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    flash('Saved to Downloads.');
+    await saveImage(await exportPng(img, $state.snapshot(doc) as Doc), fileName(capture));
+    flash(`Saved as “${fileName(capture)}”.`);
+  }
+
+  // ── name ───────────────────────────────────────────────────────────────────
+
+  let renaming = $state(false);
+  let nameDraft = $state('');
+
+  function startRename() {
+    if (!capture) return;
+    nameDraft = displayTitle(capture);
+    renaming = true;
+  }
+
+  async function finishRename(keep: boolean) {
+    if (!renaming || !capture) return;
+    renaming = false;
+    if (!keep || nameDraft.trim() === displayTitle(capture)) return;
+    await setTitle(capture.id, nameDraft);
+    capture = { ...capture, title: nameDraft.trim() || undefined };
+    document.title = `${displayTitle(capture)} · Prism`;
   }
 
   async function copyEnv() {
@@ -542,7 +558,7 @@
       if (c.ocrLines) ocrLines = c.ocrLines;
       else void loadText(c.id);
       capture = c;
-      document.title = `${c.pageTitle || c.domain || 'Capture'} · Prism`;
+      document.title = `${displayTitle(c)} · Prism`;
     })();
   });
 
@@ -562,7 +578,23 @@
       <img src="/icon/32.png" alt="" width="20" height="20" />
       {#if capture}
         <div>
-          <strong>{capture.pageTitle || capture.domain || 'Capture'}</strong>
+          {#if renaming}
+            <!-- svelte-ignore a11y_autofocus -->
+            <input
+              class="rename"
+              bind:value={nameDraft}
+              autofocus
+              aria-label="Name"
+              onkeydown={(e) => {
+                e.stopPropagation();
+                if (e.key === 'Enter') finishRename(true);
+                if (e.key === 'Escape') finishRename(false);
+              }}
+              onblur={() => finishRename(true)}
+            />
+          {:else}
+            <button class="name" onclick={startRename} title="Rename">{displayTitle(capture)}</button>
+          {/if}
           <span class="muted">{capture.domain} · {fmtTime(capture.createdAt)}</span>
         </div>
       {/if}
@@ -823,14 +855,36 @@
     min-width: 0;
     line-height: 1.25;
   }
-  .title strong,
   .title span {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .title strong {
+  .title .name {
+    height: auto;
+    padding: 0 4px;
+    margin-left: -4px;
     font-weight: 600;
+    max-width: 60vw;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    display: block;
+  }
+  .title .name:hover {
+    background: var(--surface-2);
+  }
+  .rename {
+    font: inherit;
+    font-weight: 600;
+    color: var(--text);
+    background: var(--surface-2);
+    border: 1px solid var(--signal);
+    border-radius: 4px;
+    padding: 0 4px;
+    margin-left: -5px;
+    width: min(60vw, 480px);
+    outline: none;
   }
   .title span {
     font-size: 12px;

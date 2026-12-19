@@ -49,7 +49,7 @@ test('shows captures newest first with title and site', async ({ page, prism, co
   await capture(page, prism, IFRAME);
   const lib = await openLibrary(prism, context);
   await expect(cards(lib)).toHaveCount(2);
-  await expect(cards(lib).first()).toHaveAccessibleName('Prism test · cross-origin iframe');
+  await expect(cards(lib).first()).toHaveAccessibleName('Parent page (localhost:5174)');
   await expect(lib.getByRole('button', { name: /localhost:5174/ })).toContainText('2');
 });
 
@@ -63,7 +63,7 @@ test('finds a capture by text that only appears inside the image (OCR)', async (
   await lib.keyboard.press('/');
   await lib.keyboard.type('hover');
   await expect(cards(lib)).toHaveCount(1);
-  await expect(cards(lib).first()).toHaveAccessibleName('Prism test · cross-origin iframe');
+  await expect(cards(lib).first()).toHaveAccessibleName('Parent page (localhost:5174)');
   await lib.getByRole('searchbox').fill('qwertyzz');
   await expect(lib.getByText('Nothing matches “qwertyzz”.')).toBeVisible();
 });
@@ -176,4 +176,77 @@ test('pasting an image into the Library adds it, ready to edit', async ({ page, 
   const editor = context.waitForEvent('page');
   await lib.keyboard.press('e');
   expect((await editor).url()).toContain('/editor.html#');
+});
+
+test('captures are named after the first heading they show', async ({ page, prism, context }) => {
+  await capture(page, prism, `${PARENT}/redact.html`);
+  await capture(page, prism, LONG);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(2);
+  // Newest first: the long page's first heading in view, then the settings page's.
+  await expect(cards(lib).nth(0)).toHaveAccessibleName('Section 1');
+  await expect(cards(lib).nth(1)).toHaveAccessibleName('Account settings');
+});
+
+test('rename with R; the name sticks and downloads use it', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('r');
+  await lib.getByRole('textbox', { name: 'Name' }).fill('Checkout: button overlaps?');
+  await lib.keyboard.press('Enter');
+  await expect(cards(lib).first()).toHaveAccessibleName('Checkout: button overlaps?');
+  await lib.reload();
+  await expect(cards(lib).first()).toHaveAccessibleName('Checkout: button overlaps?');
+
+  // Playwright intercepts downloads and renames them, so check what Prism asks Chrome for.
+  await lib.evaluate(() => {
+    (globalThis as any).chrome.downloads.download = async (o: unknown) => ((globalThis as any).__download = o, 1);
+  });
+  await lib.getByRole('button', { name: 'Settings' }).click();
+  await lib.getByRole('textbox', { name: 'Subfolder of Downloads' }).fill('Prism/bugs');
+  await lib.keyboard.press('Tab');
+  await lib.keyboard.press('Escape');
+  await lib.locator('body').click({ position: { x: 600, y: 5 } });
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Meta+s');
+  await expect(lib.getByRole('status')).toContainText('Saved as');
+  // ":" and "?" aren't allowed in file names on every OS, so they become spaces.
+  expect(await lib.evaluate(() => (globalThis as any).__download)).toMatchObject({
+    filename: 'Prism/bugs/Checkout button overlaps.png',
+    saveAs: false,
+    conflictAction: 'uniquify',
+  });
+});
+
+test('group by date or site, remembered', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  await capture(page, prism, LONG);
+  // Make the older capture yesterday's.
+  await prism.sw.evaluate(async () => {
+    const db: IDBDatabase = await new Promise((r) => {
+      const q = indexedDB.open('prism');
+      q.onsuccess = () => r(q.result);
+    });
+    const all: any[] = await new Promise((r) => {
+      const q = db.transaction('captures').objectStore('captures').getAll();
+      q.onsuccess = () => r(q.result);
+    });
+    const oldest = all.sort((a, b) => a.createdAt - b.createdAt)[0];
+    await new Promise((r) => {
+      const q = db.transaction('captures', 'readwrite').objectStore('captures').put({ ...oldest, createdAt: oldest.createdAt - 86_400_000 });
+      q.onsuccess = r;
+    });
+  });
+  const lib = await openLibrary(prism, context);
+  await expect(lib.getByRole('heading', { name: /^Today/ })).toBeVisible();
+  await expect(lib.getByRole('heading', { name: /^Yesterday/ })).toBeVisible();
+
+  await lib.getByRole('radio', { name: 'Site' }).click();
+  await expect(lib.getByRole('heading', { name: /^localhost:5174/ })).toBeVisible();
+  await expect(lib.getByRole('heading', { name: /^Today/ })).toHaveCount(0);
+  await lib.reload();
+  await expect(lib.getByRole('radio', { name: 'Site' })).toHaveAttribute('aria-checked', 'true');
+  await expect(lib.getByRole('heading', { name: /^localhost:5174/ })).toBeVisible();
 });
