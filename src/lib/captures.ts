@@ -29,9 +29,17 @@ export type Capture = CaptureMeta & {
   width: number;
   height: number;
   blob: Blob;
+  // Small preview for the Library grid; re-rendered when edits change.
+  thumb?: Blob;
+  // Text read from the image (SPEC §11). Undefined until OCR has run; '' when there is none.
+  ocrText?: string;
   edit?: Edit;
   deletedAt?: number;
 };
+
+export const TRASH_DAYS = 30;
+const THUMB_WIDTH = 480;
+const THUMB_MAX_HEIGHT = 720; // tall full-page captures are cut to their top
 
 const DB = 'prism';
 const STORE = 'captures';
@@ -57,6 +65,17 @@ async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   });
 }
 
+export async function makeThumb(source: Blob): Promise<Blob> {
+  const bmp = await createImageBitmap(source);
+  const scale = Math.min(1, THUMB_WIDTH / bmp.width);
+  const w = Math.max(1, Math.round(bmp.width * scale));
+  const h = Math.max(1, Math.min(THUMB_MAX_HEIGHT, Math.round(bmp.height * scale)));
+  const c = new OffscreenCanvas(w, h);
+  c.getContext('2d')!.drawImage(bmp, 0, 0, bmp.width * scale, bmp.height * scale);
+  bmp.close();
+  return c.convertToBlob({ type: 'image/webp', quality: 0.85 });
+}
+
 export async function saveCapture(blob: Blob, meta: CaptureMeta): Promise<Capture> {
   const bmp = await createImageBitmap(blob);
   const capture: Capture = {
@@ -67,10 +86,39 @@ export async function saveCapture(blob: Blob, meta: CaptureMeta): Promise<Captur
     width: bmp.width,
     height: bmp.height,
     blob,
+    thumb: await makeThumb(blob),
   };
   bmp.close();
   await run('readwrite', (s) => s.put(capture));
   return capture;
+}
+
+async function update(id: string, patch: Partial<Capture> | ((c: Capture) => Partial<Capture>)) {
+  const c = await getCapture(id);
+  if (!c) return;
+  await run('readwrite', (s) => s.put({ ...c, ...(typeof patch === 'function' ? patch(c) : patch) }));
+}
+
+// Newest first. IndexedDB hands back blob references, not bytes, so this stays light.
+export async function listCaptures(): Promise<Capture[]> {
+  const all = await run<Capture[]>('readonly', (s) => s.getAll());
+  return all.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export const setOcrText = (id: string, ocrText: string) => update(id, { ocrText });
+export const setThumb = (id: string, thumb: Blob) => update(id, { thumb });
+export const restoreCapture = (id: string) => update(id, { deletedAt: undefined });
+export const deleteForever = (id: string) => run('readwrite', (s) => s.delete(id));
+
+export async function purgeTrash(now = Date.now()) {
+  const cutoff = now - TRASH_DAYS * 24 * 60 * 60 * 1000;
+  for (const c of await listCaptures()) if (c.deletedAt && c.deletedAt < cutoff) await deleteForever(c.id);
+}
+
+// Readable name without AI: the page title minus a trailing " – Site" suffix.
+export function displayTitle(c: Pick<Capture, 'pageTitle' | 'domain'>) {
+  const t = c.pageTitle.split(/\s+[|–—-]\s+(?=[^|–—-]+$)/)[0]?.trim();
+  return t || c.domain || 'Untitled capture';
 }
 
 export const getCapture = (id: string) => run<Capture | undefined>('readonly', (s) => s.get(id));
@@ -84,16 +132,10 @@ export async function latestCapture(): Promise<Capture | undefined> {
   });
 }
 
-export async function saveEdit(id: string, edit: Edit) {
-  const c = await getCapture(id);
-  if (c) await run('readwrite', (s) => s.put({ ...c, edit }));
-}
+export const saveEdit = (id: string, edit: Edit, thumb?: Blob) => update(id, thumb ? { edit, thumb } : { edit });
 
 // Soft delete: Trash keeps it 30 days (SPEC §5.6).
-export async function trashCapture(id: string) {
-  const c = await getCapture(id);
-  if (c) await run('readwrite', (s) => s.put({ ...c, deletedAt: Date.now() }));
-}
+export const trashCapture = (id: string) => update(id, { deletedAt: Date.now() });
 
 function safeHost(url: string) {
   try {

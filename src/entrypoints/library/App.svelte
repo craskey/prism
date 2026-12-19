@@ -1,0 +1,805 @@
+<script lang="ts">
+  import { onMount, tick } from 'svelte';
+  import MiniSearch from 'minisearch';
+  import {
+    TRASH_DAYS,
+    deleteForever,
+    displayTitle,
+    listCaptures,
+    restoreCapture,
+    trashCapture,
+    type Capture,
+  } from '@/lib/captures';
+  import { exportPng, type Doc } from '@/editor/doc';
+
+  type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
+
+  let captures = $state<Capture[]>([]);
+  let loaded = $state(false);
+  let view = $state<View>({ kind: 'all' });
+  let query = $state('');
+  let selectedId = $state<string | null>(null);
+  let previewId = $state<string | null>(null);
+  let previewUrl = $state('');
+  let confirmDeleteId = $state<string | null>(null);
+  let toast = $state('');
+  let searchEl = $state<HTMLInputElement>();
+  let gridEl = $state<HTMLElement>();
+
+  // Thumbnail object URLs, kept per capture and replaced only when the thumbnail changes.
+  const thumbUrls = new Map<string, { key: string; url: string }>();
+  function thumbUrl(c: Capture) {
+    const blob = c.thumb ?? c.blob;
+    const key = `${blob.size}:${c.edit ? JSON.stringify(c.edit).length : 0}`;
+    const hit = thumbUrls.get(c.id);
+    if (hit?.key === key) return hit.url;
+    if (hit) URL.revokeObjectURL(hit.url);
+    const url = URL.createObjectURL(blob);
+    thumbUrls.set(c.id, { key, url });
+    return url;
+  }
+
+  const live = $derived(captures.filter((c) => !c.deletedAt));
+  const trash = $derived(captures.filter((c) => c.deletedAt));
+  const reading = $derived(live.filter((c) => c.ocrText === undefined).length);
+
+  const sites = $derived.by(() => {
+    const m = new Map<string, { domain: string; url: string; count: number }>();
+    for (const c of live) {
+      if (!c.domain) continue;
+      const s = m.get(c.domain) ?? { domain: c.domain, url: c.url, count: 0 };
+      s.count++;
+      m.set(c.domain, s);
+    }
+    return [...m.values()].sort((a, b) => b.count - a.count);
+  });
+
+  const search = $derived.by(() => {
+    const ms = new MiniSearch<{ id: string; title: string; domain: string; url: string; text: string }>({
+      fields: ['title', 'domain', 'url', 'text'],
+      // Fuzzy only for longer words: "hover" must not match "over", but OCR typos in long words should.
+      searchOptions: { prefix: true, fuzzy: (term) => (term.length > 5 ? 0.2 : false), boost: { title: 3, domain: 2 }, combineWith: 'AND' },
+    });
+    ms.addAll(captures.map((c) => ({ id: c.id, title: displayTitle(c), domain: c.domain, url: c.url, text: c.ocrText ?? '' })));
+    return ms;
+  });
+
+  const shown = $derived.by(() => {
+    let list = view.kind === 'trash' ? trash : view.kind === 'site' ? live.filter((c) => c.domain === (view as { domain: string }).domain) : live;
+    const q = query.trim();
+    if (q) {
+      const ranked = new Map(search.search(q).map((r, i) => [r.id as string, i]));
+      list = list.filter((c) => ranked.has(c.id)).sort((a, b) => ranked.get(a.id)! - ranked.get(b.id)!);
+    }
+    return list;
+  });
+
+  // Switching views or searching starts the selection over. Done here, synchronously, so a quick
+  // J right after a switch isn't undone by a later reactive update.
+  function setView(v: View) {
+    view = v;
+    selectedId = null;
+  }
+
+  const selectedIndex = $derived(shown.findIndex((c) => c.id === selectedId));
+  const preview = $derived(captures.find((c) => c.id === previewId) ?? null);
+
+  async function refresh() {
+    captures = await listCaptures();
+    loaded = true;
+  }
+
+  // ── actions ────────────────────────────────────────────────────────────────
+
+  function flash(msg: string) {
+    toast = msg;
+    setTimeout(() => toast === msg && (toast = ''), 1800);
+  }
+
+  // Exports with edits applied, so what you copy is what you see.
+  async function rendered(c: Capture): Promise<Blob> {
+    if (!c.edit || (!c.edit.layers.length && !c.edit.crop)) return c.blob;
+    const bmp = await createImageBitmap(c.blob);
+    try {
+      return await exportPng(bmp, c.edit as Doc);
+    } finally {
+      bmp.close();
+    }
+  }
+
+  async function copy(c: Capture) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': rendered(c) })]);
+      flash('Copied. Paste anywhere.');
+    } catch (e) {
+      flash(`Not copied: ${String(e)}`);
+    }
+  }
+
+  const edit = (c: Capture) => window.open(browser.runtime.getURL(`/editor.html#${c.id}`), '_blank');
+
+  async function toTrash(c: Capture) {
+    const i = shown.indexOf(c);
+    await trashCapture(c.id);
+    await refresh();
+    selectedId = shown[Math.min(i, shown.length - 1)]?.id ?? null;
+    flash('Moved to Trash.');
+  }
+
+  async function restore(c: Capture) {
+    await restoreCapture(c.id);
+    await refresh();
+    flash('Restored.');
+  }
+
+  // Permanent delete needs a second press: the only irreversible thing in the Library.
+  async function removeForever(c: Capture) {
+    if (confirmDeleteId !== c.id) {
+      confirmDeleteId = c.id;
+      flash('Press again to delete forever.');
+      return;
+    }
+    confirmDeleteId = null;
+    await deleteForever(c.id);
+    await refresh();
+    flash('Deleted forever.');
+  }
+
+  async function emptyTrash() {
+    if (confirmDeleteId !== 'all') {
+      confirmDeleteId = 'all';
+      flash('Click again to empty Trash.');
+      return;
+    }
+    confirmDeleteId = null;
+    for (const c of trash) await deleteForever(c.id);
+    await refresh();
+  }
+
+  async function openPreview(c: Capture) {
+    previewId = c.id;
+    selectedId = c.id;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = URL.createObjectURL(await rendered(c));
+  }
+
+  function closePreview() {
+    previewId = null;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = '';
+  }
+
+  async function select(i: number) {
+    const c = shown[Math.max(0, Math.min(shown.length - 1, i))];
+    if (!c) return;
+    selectedId = c.id;
+    if (previewId) void openPreview(c);
+    await tick();
+    gridEl?.querySelector(`[data-id="${c.id}"]`)?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function columns() {
+    const first = gridEl?.querySelector<HTMLElement>('.card');
+    if (!gridEl || !first) return 1;
+    return Math.max(1, Math.round(gridEl.clientWidth / (first.offsetWidth + 16)));
+  }
+
+  // ── keyboard (SPEC §5.6) ───────────────────────────────────────────────────
+
+  function onKey(e: KeyboardEvent) {
+    const inSearch = document.activeElement === searchEl;
+    if (inSearch) {
+      if (e.key === 'Escape') {
+        if (query) query = '';
+        else searchEl?.blur();
+      } else if (e.key === 'ArrowDown' || e.key === 'Enter') {
+        e.preventDefault();
+        searchEl?.blur();
+        void select(0);
+      }
+      return;
+    }
+    const c = shown[selectedIndex];
+    const mod = e.metaKey || e.ctrlKey;
+    if (e.key === '/' || (mod && e.key === 'k')) return void (e.preventDefault(), searchEl?.focus());
+    if (mod && e.key === 'c' && c) return void (e.preventDefault(), copy(c));
+    if (mod) return;
+    if (e.key === 'Escape') return previewId ? closePreview() : void (selectedId = null);
+    if (e.key === 'j' || e.key === 'ArrowRight') return void (e.preventDefault(), select(selectedIndex + 1));
+    if (e.key === 'k' || e.key === 'ArrowLeft') return void (e.preventDefault(), select(selectedIndex - 1));
+    if (e.key === 'ArrowDown') return void (e.preventDefault(), select(selectedIndex + (previewId ? 1 : columns())));
+    if (e.key === 'ArrowUp') return void (e.preventDefault(), select(selectedIndex - (previewId ? 1 : columns())));
+    if (!c) return;
+    if (e.key === ' ') return void (e.preventDefault(), previewId ? closePreview() : openPreview(c));
+    if (e.key === 'e' || e.key === 'Enter') return void edit(c);
+    if (e.key === 'Backspace' || e.key === 'Delete') return void (view.kind === 'trash' ? removeForever(c) : toTrash(c));
+    if (e.key === 'r' && view.kind === 'trash') return void restore(c);
+  }
+
+  // ── formatting ─────────────────────────────────────────────────────────────
+
+  const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+  function age(t: number) {
+    const s = (Date.now() - t) / 1000;
+    if (s < 60) return 'just now';
+    if (s < 3600) return rtf.format(-Math.round(s / 60), 'minute');
+    if (s < 86400) return rtf.format(-Math.round(s / 3600), 'hour');
+    if (s < 86400 * 30) return rtf.format(-Math.round(s / 86400), 'day');
+    return new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' });
+  }
+  function daysLeft(c: Capture) {
+    return Math.max(0, TRASH_DAYS - Math.floor((Date.now() - (c.deletedAt ?? 0)) / 86400000));
+  }
+  const KIND: Record<string, string> = { 'full-page': 'Full page', element: 'Element', area: 'Area', visible: 'Visible', delayed: 'Delayed', repeat: 'Area' };
+  // Chrome's favicon cache for extensions (needs the "favicon" permission).
+  const favicon = (url: string) => `${location.origin}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`;
+
+  onMount(() => {
+    void refresh();
+    void browser.runtime.sendMessage({ to: 'bg', type: 'index' });
+    // New captures and finished OCR show up without a reload.
+    const timer = setInterval(() => document.visibilityState === 'visible' && refresh(), 2500);
+    const onVis = () => document.visibilityState === 'visible' && refresh();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  });
+
+</script>
+
+<svelte:window onkeydown={onKey} />
+
+<div class="app">
+  <aside class="rail">
+    <div class="brand"><img src="/icon/32.png" alt="" width="20" height="20" /> Prism</div>
+    <nav aria-label="Library">
+      <button class:on={view.kind === 'all'} onclick={() => setView({ kind: 'all' })}>
+        <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
+        All captures <span class="count">{live.length}</span>
+      </button>
+      {#if sites.length}
+        <h2>Sites</h2>
+        {#each sites as s (s.domain)}
+          <button class:on={view.kind === 'site' && view.domain === s.domain} onclick={() => setView({ kind: 'site', domain: s.domain })} title={s.domain}>
+            <img class="fav" src={favicon(s.url)} alt="" width="16" height="16" />
+            <span class="name">{s.domain}</span>
+            <span class="count">{s.count}</span>
+          </button>
+        {/each}
+      {/if}
+      <div class="spacer"></div>
+      <button class:on={view.kind === 'trash'} onclick={() => setView({ kind: 'trash' })}>
+        <svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" /></svg>
+        Trash <span class="count">{trash.length}</span>
+      </button>
+    </nav>
+  </aside>
+
+  <main>
+    <header>
+      <label class="search">
+        <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
+        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
+        <kbd>/</kbd>
+      </label>
+      <div class="status">
+        {#if reading}<span class="muted reading"><i></i>Reading text in {reading} capture{reading === 1 ? '' : 's'}…</span>{/if}
+        {#if view.kind === 'trash' && trash.length}
+          <button class="quiet" onclick={emptyTrash}>{confirmDeleteId === 'all' ? 'Click again to empty' : 'Empty Trash'}</button>
+        {/if}
+      </div>
+    </header>
+
+    {#if view.kind === 'trash'}
+      <p class="note muted">Captures in Trash are deleted forever after {TRASH_DAYS} days. <kbd>R</kbd> restores · <kbd>⌫</kbd> twice deletes now.</p>
+    {/if}
+
+    {#if !loaded}
+      <div></div>
+    {:else if !shown.length}
+      <div class="empty">
+        {#if query}
+          <p><strong>Nothing matches “{query}”.</strong></p>
+          <p class="muted">Search looks at titles, sites and the text inside your captures.</p>
+        {:else if view.kind === 'trash'}
+          <p><strong>Trash is empty.</strong></p>
+        {:else}
+          <p><strong>No captures yet.</strong></p>
+          <p class="muted">Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> on any page.</p>
+        {/if}
+      </div>
+    {:else}
+      <div class="grid" bind:this={gridEl} aria-label="Captures" role="listbox" tabindex="-1">
+        {#each shown as c (c.id)}
+          <div
+            class="card"
+            class:selected={c.id === selectedId}
+            data-id={c.id}
+            onclick={() => (selectedId = c.id)}
+            ondblclick={() => (view.kind === 'trash' ? openPreview(c) : edit(c))}
+            onkeydown={() => {}}
+            role="option"
+            aria-selected={c.id === selectedId}
+            tabindex="-1"
+            aria-label={displayTitle(c)}
+          >
+            <!-- Page-sized captures fill the card from the top; small ones (elements, areas) sit whole inside it. -->
+            <div class="thumb" class:fit={c.kind !== 'visible' && c.kind !== 'full-page' && c.kind !== 'delayed'}>
+              <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
+              <span class="kind">{KIND[c.kind] ?? c.kind}</span>
+              {#if c.edit?.layers.length || c.edit?.crop}<span class="edited" title="Edited">Edited</span>{/if}
+              <div class="hover">
+                {#if view.kind === 'trash'}
+                  <button onclick={(e) => (e.stopPropagation(), restore(c))}>Restore</button>
+                  <button onclick={(e) => (e.stopPropagation(), removeForever(c))}>{confirmDeleteId === c.id ? 'Confirm' : 'Delete'}</button>
+                {:else}
+                  <button onclick={(e) => (e.stopPropagation(), copy(c))}>Copy</button>
+                  <button onclick={(e) => (e.stopPropagation(), edit(c))}>Edit</button>
+                  <button onclick={(e) => (e.stopPropagation(), openPreview(c))} aria-label="Preview">
+                    <svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>
+                  </button>
+                {/if}
+              </div>
+            </div>
+            <div class="meta">
+              <strong title={displayTitle(c)}>{displayTitle(c)}</strong>
+              <span class="muted">
+                <img class="fav" src={favicon(c.url)} alt="" width="14" height="14" />
+                <span class="name">{c.domain || 'page'}</span>
+                <span class="age">{view.kind === 'trash' ? `${daysLeft(c)} days left` : age(c.createdAt)}</span>
+              </span>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
+  </main>
+</div>
+
+{#if preview}
+  <div class="preview" role="dialog" aria-label="Preview" onclick={closePreview} onkeydown={() => {}} tabindex="-1">
+    <figure onclick={(e) => e.stopPropagation()} onkeydown={() => {}} role="presentation">
+      {#if previewUrl}<img src={previewUrl} alt={displayTitle(preview)} />{/if}
+      <figcaption>
+        <div>
+          <strong>{displayTitle(preview)}</strong>
+          <span class="muted">{preview.domain} · {preview.width} × {preview.height} · {age(preview.createdAt)}</span>
+        </div>
+        <div class="actions">
+          <button class="quiet" onclick={() => copy(preview)}>Copy</button>
+          <button class="primary" onclick={() => edit(preview)}>Edit <kbd>E</kbd></button>
+        </div>
+      </figcaption>
+    </figure>
+  </div>
+{/if}
+
+{#if toast}<div class="toast" role="status">{toast}</div>{/if}
+
+<style>
+  .app {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    height: 100vh;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  kbd {
+    font: 11px/1 var(--mono);
+    color: var(--muted);
+    padding: 2px 5px;
+    border: 1px solid var(--line);
+    border-radius: 4px;
+  }
+  svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  button {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    box-sizing: border-box;
+    border-radius: 6px;
+    font-weight: 500;
+    transition:
+      background 80ms var(--ease),
+      opacity 80ms var(--ease);
+  }
+  button:focus-visible {
+    outline: 2px solid var(--signal);
+    outline-offset: 2px;
+  }
+  button.quiet {
+    height: 32px;
+    padding: 0 12px;
+    background: var(--surface-2);
+  }
+  button.quiet:hover {
+    background: var(--line);
+  }
+  button.primary {
+    height: 32px;
+    padding: 0 12px;
+    background: var(--signal);
+    color: var(--on-signal);
+  }
+  button.primary kbd {
+    color: inherit;
+    border-color: currentColor;
+    opacity: 0.7;
+  }
+
+  /* Rail */
+  .rail {
+    display: flex;
+    flex-direction: column;
+    padding: 16px 12px;
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+    overflow-y: auto;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0 8px 16px;
+    font-weight: 600;
+    font-size: 15px;
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+  }
+  nav h2 {
+    margin: 16px 8px 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+  }
+  nav button {
+    height: 32px;
+    padding: 0 8px;
+    color: var(--text);
+  }
+  nav button:hover {
+    background: var(--surface-2);
+  }
+  nav button.on {
+    background: color-mix(in srgb, var(--signal) 16%, transparent);
+    color: var(--signal);
+  }
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .count {
+    margin-left: auto;
+    font: 12px var(--mono);
+    color: var(--muted);
+  }
+  .spacer {
+    flex: 1;
+    min-height: 16px;
+  }
+  .fav {
+    flex: none;
+    border-radius: 3px;
+  }
+
+  /* Main */
+  main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    overflow: hidden;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 16px 24px;
+    border-bottom: 1px solid var(--line);
+  }
+  .search {
+    flex: 1;
+    max-width: 640px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 40px;
+    padding: 0 12px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--muted);
+    transition: border-color 80ms var(--ease);
+  }
+  .search:focus-within {
+    border-color: var(--signal);
+  }
+  .search input {
+    all: unset;
+    flex: 1;
+    color: var(--text);
+    font-size: 14px;
+  }
+  .search input::placeholder {
+    color: var(--muted);
+  }
+  .status {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-left: auto;
+    font-size: 12px;
+  }
+  .reading {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .reading i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--signal);
+    animation: pulse 1s ease-in-out infinite alternate;
+  }
+  @keyframes pulse {
+    to {
+      opacity: 0.3;
+    }
+  }
+  .note {
+    margin: 12px 24px 0;
+    font-size: 12px;
+  }
+  .empty {
+    margin: auto;
+    text-align: center;
+    padding: 48px 16px;
+  }
+  .empty p {
+    margin: 6px 0;
+  }
+
+  /* Grid */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 16px;
+    padding: 24px;
+    overflow-y: auto;
+    align-content: start;
+  }
+  .card {
+    border-radius: 10px;
+    outline: none;
+    cursor: default;
+    content-visibility: auto;
+    contain-intrinsic-size: 240px 220px;
+  }
+  .thumb {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    border-radius: 10px;
+    overflow: hidden;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    transition:
+      border-color 80ms var(--ease),
+      box-shadow 80ms var(--ease);
+  }
+  .card:hover .thumb {
+    border-color: color-mix(in srgb, var(--muted) 50%, transparent);
+  }
+  .card.selected .thumb {
+    border-color: var(--signal);
+    box-shadow: 0 0 0 1px var(--signal);
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: top;
+    display: block;
+  }
+  .thumb.fit {
+    background:
+      radial-gradient(circle at 1px 1px, color-mix(in srgb, var(--muted) 22%, transparent) 1px, transparent 0) 0 0 / 12px 12px,
+      var(--surface-2);
+  }
+  .thumb.fit img {
+    padding: 16px;
+    object-fit: contain;
+    object-position: center;
+    box-sizing: border-box;
+    filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.18));
+  }
+  .age {
+    flex: none;
+    margin-left: auto;
+  }
+  .kind,
+  .edited {
+    position: absolute;
+    top: 8px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    background: rgba(14, 14, 18, 0.72);
+    color: #ececf1;
+  }
+  .kind {
+    left: 8px;
+  }
+  .edited {
+    right: 8px;
+  }
+  .hover {
+    position: absolute;
+    inset: auto 8px 8px 8px;
+    display: flex;
+    gap: 4px;
+    justify-content: flex-end;
+    opacity: 0;
+    transform: translateY(4px);
+    transition:
+      opacity 120ms var(--ease),
+      transform 120ms var(--ease);
+  }
+  .card:hover .hover,
+  .card.selected .hover {
+    opacity: 1;
+    transform: none;
+  }
+  .hover button {
+    height: 28px;
+    padding: 0 10px;
+    background: rgba(14, 14, 18, 0.82);
+    color: #ececf1;
+    backdrop-filter: blur(6px);
+  }
+  .hover button:hover {
+    background: rgba(14, 14, 18, 0.95);
+  }
+  .meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 2px 0;
+    min-width: 0;
+  }
+  .meta strong {
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .meta span {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    min-width: 0;
+  }
+
+  /* Preview */
+  .preview {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    padding: 32px;
+    background: rgba(14, 14, 18, 0.7);
+    backdrop-filter: blur(4px);
+    animation: fade 120ms var(--ease);
+    z-index: 10;
+  }
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+  }
+  figure {
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    max-width: min(1400px, 100%);
+    max-height: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+  }
+  figure img {
+    min-height: 0;
+    max-height: calc(100vh - 160px);
+    object-fit: contain;
+    background: var(--ink);
+  }
+  figcaption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 12px 16px;
+  }
+  figcaption div:first-child {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  figcaption span {
+    font-size: 12px;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow);
+    font-weight: 500;
+    z-index: 20;
+    animation: rise 120ms var(--ease);
+  }
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+  }
+  @media (max-width: 720px) {
+    .app {
+      grid-template-columns: 1fr;
+      grid-template-rows: auto 1fr;
+    }
+    .rail {
+      flex-direction: row;
+      border-right: 0;
+      border-bottom: 1px solid var(--line);
+      overflow-x: auto;
+    }
+    nav {
+      flex-direction: row;
+    }
+    nav h2,
+    .spacer {
+      display: none;
+    }
+    header {
+      padding: 12px 16px;
+    }
+    .grid {
+      padding: 16px;
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    }
+  }
+</style>

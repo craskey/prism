@@ -21,7 +21,9 @@ export type ToBackground =
   | { to: 'bg'; type: 'probe-frames' }
   | { to: 'bg'; type: 'log'; entry: Omit<SpikeEntry, 'id' | 'at'> }
   | { to: 'bg'; type: 'open-capture'; id: string }
-  | { to: 'bg'; type: 'trash'; id: string };
+  | { to: 'bg'; type: 'trash'; id: string }
+  | { to: 'bg'; type: 'index' } // OCR any capture that hasn't been read yet
+  | { to: 'bg'; type: 'open-library' };
 
 // Reply to 'save' and 'full-page'.
 export type Saved = { id: string; dataUrl: string; ms: number };
@@ -39,7 +41,8 @@ export type ToOverlay =
 export type ToOffscreen =
   | { to: 'offscreen'; type: 'b-start'; streamId: string; viewportWidth: number; viewportHeight: number; dpr: number; totalHeight: number }
   | { to: 'offscreen'; type: 'b-grab'; y: number; scrolledAt: number }
-  | { to: 'offscreen'; type: 'b-finish' };
+  | { to: 'offscreen'; type: 'b-finish' }
+  | { to: 'offscreen'; type: 'ocr'; ids: string[] };
 
 // Diagnostics log (timings, pass/fail), shown on the lab page and read by e2e tests.
 export type SpikeEntry = {

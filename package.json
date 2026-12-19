@@ -9,7 +9,7 @@
     "build": "wxt build",
     "zip": "wxt zip",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "postinstall": "wxt prepare",
+    "postinstall": "wxt prepare && node scripts/ocr-assets.mjs",
     "dev:edge": "wxt -b edge",
     "build:edge": "wxt build -b edge",
     "zip:edge": "wxt zip -b edge",
@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@tsconfig/svelte": "^5.0.8",
     "@wxt-dev/module-svelte": "^2.0.4",
     "playwright": "^1.66.1",
@@ -30,5 +31,9 @@
     "vite": "^8.1.5",
     "web-ext": "^10.5.0",
     "wxt": "^0.21.3"
+  },
+  "dependencies": {
+    "minisearch": "^7.2.0",
+    "tesseract.js": "^7.0.0"
   }
 }

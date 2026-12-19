@@ -15,7 +15,13 @@ export default defineConfig({
       'storage',
       'unlimitedStorage',
       'clipboardWrite',
+      'contextMenus',
+      'favicon',
     ],
+    // OCR runs Tesseract compiled to WebAssembly, bundled with the extension (SPEC §12: offline).
+    content_security_policy: {
+      extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+    },
     optional_host_permissions: ['<all_urls>'],
     // The automated test build gets all-sites access because no human can press the shortcut there.
     host_permissions: mode === 'test' ? ['<all_urls>'] : [],
@@ -29,6 +35,8 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+R' },
         description: 'Capture visible area immediately',
       },
+      // No default key: Chrome allows 4 suggested shortcuts; assign one in chrome://extensions/shortcuts.
+      'open-library': { description: 'Open Library' },
     },
   }),
 });

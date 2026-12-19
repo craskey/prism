@@ -1,7 +1,7 @@
 import type { PageMetrics, Saved, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
-import { latestCapture, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
 
 // captureVisibleTab is limited to 2 calls/second (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND).
 const CAPTURE_INTERVAL_MS = 510;
@@ -16,9 +16,19 @@ export default defineBackground(() => {
   });
   browser.action.onClicked.addListener((tab) => tab.id && openOverlay(tab, Date.now()));
 
+  // The Library has no default shortcut (Chrome allows 4; SPEC §15.2), so it lives on the icon's menu.
+  browser.runtime.onInstalled.addListener(() => {
+    browser.contextMenus.create({ id: 'open-library', title: 'Open Library', contexts: ['action'] });
+  });
+  browser.contextMenus.onClicked.addListener((info) => info.menuItemId === 'open-library' && openLibrary());
+  browser.commands.onCommand.addListener((command) => command === 'open-library' && openLibrary());
+
+  // Trash empties itself after 30 days.
+  void purgeTrash();
+
   // Automated test build only: lets the harness do what the shortcut would (no human to press it).
   if (import.meta.env.MODE === 'test') {
-    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture } });
+    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store } });
   }
 
   browser.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -29,6 +39,22 @@ export default defineBackground(() => {
 });
 
 const log = (entry: Omit<SpikeEntry, 'id' | 'at'>) => addLog(entry);
+
+const openLibrary = () => browser.tabs.create({ url: browser.runtime.getURL('/library.html') });
+
+// Every capture is saved, then read by OCR in the background so it becomes searchable.
+async function store(blob: Blob, meta: CaptureMeta) {
+  const capture = await saveCapture(blob, meta);
+  void indexCaptures([capture.id]);
+  return capture;
+}
+
+async function indexCaptures(ids?: string[]) {
+  const todo = ids ?? (await listCaptures()).filter((c) => c.ocrText === undefined && !c.deletedAt).map((c) => c.id);
+  if (!todo.length) return;
+  await ensureOffscreen();
+  await browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr', ids: todo } satisfies ToOffscreen);
+}
 
 const sendToTab = <T = unknown>(tabId: number, msg: ToOverlay) =>
   browser.tabs.sendMessage(tabId, msg, { frameId: 0 }) as Promise<T>;
@@ -73,7 +99,7 @@ async function repeatLastArea(tab: Browser.tabs.Tab) {
 }
 
 async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) {
-  const tab = sender.tab!;
+  const tab = sender.tab ?? ({} as Browser.tabs.Tab); // extension pages (Library) have no tab
   switch (msg.type) {
     case 'overlay-painted': {
       const ms = Date.now() - msg.t0;
@@ -81,7 +107,7 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return;
     }
     case 'save': {
-      const capture = await saveCapture(await dataUrlToBlob(msg.dataUrl), msg.meta);
+      const capture = await store(await dataUrlToBlob(msg.dataUrl), msg.meta);
       return { id: capture.id, dataUrl: msg.dataUrl, ms: 0 } satisfies Saved;
     }
     case 'capture-visible':
@@ -96,6 +122,10 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return browser.tabs.create({ url: browser.runtime.getURL(`/editor.html#${msg.id}`) });
     case 'trash':
       return trashCapture(msg.id);
+    case 'index':
+      return indexCaptures();
+    case 'open-library':
+      return openLibrary();
   }
 }
 
@@ -127,7 +157,7 @@ async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta): Promise<Saved
     result = await fullPageA(tab);
   }
   const { blob, scale } = result;
-  const capture = await saveCapture(blob, { ...meta, scale });
+  const capture = await store(blob, { ...meta, scale });
   return { id: capture.id, dataUrl: await blobToDataUrl(blob), ms: Math.round(performance.now() - t0) };
 }
 
@@ -204,7 +234,7 @@ async function ensureOffscreen() {
   if (existing.length) return;
   await browser.offscreen.createDocument({
     url,
-    reasons: ['USER_MEDIA'],
-    justification: 'Read tab frames for full-page capture',
+    reasons: ['USER_MEDIA', 'WORKERS'],
+    justification: 'Read tab frames for full-page capture; run OCR so captures are searchable',
   });
 }

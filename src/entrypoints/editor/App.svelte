@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getCapture, latestCapture, saveEdit, type Capture } from '@/lib/captures';
+  import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
   import {
     COLORS,
     bounds,
@@ -91,7 +91,12 @@
     canRedo = redoStack.length > 0;
     clearTimeout(persistTimer);
     const id = capture?.id;
-    persistTimer = setTimeout(() => id && saveEdit(id, $state.snapshot(doc) as Doc), 300);
+    // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
+    persistTimer = setTimeout(async () => {
+      if (!id || !img) return;
+      const d = $state.snapshot(doc) as Doc;
+      await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
+    }, 300);
   }
 
   function undo() {
@@ -420,6 +425,8 @@
       {/if}
     </div>
     <div class="actions">
+      <button class="quiet" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' })} title="Open Library">Library</button>
+      <span class="sep"></span>
       <button class="icon" onclick={undo} disabled={!canUndo} title="Undo (⌘Z)" aria-label="Undo">
         <svg viewBox="0 0 16 16"><path d="M5 4L2 7l3 3M2 7h8a4 4 0 0 1 0 8H7" /></svg>
       </button>

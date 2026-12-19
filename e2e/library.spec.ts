@@ -1,0 +1,113 @@
+// v0.1 Library (SPEC §5.6, §11): grid, OCR search, sites, Trash, keyboard.
+
+import { PARENT, expect, test } from './fixtures';
+import type { Page } from '@playwright/test';
+
+const IFRAME = `${PARENT}/iframe.html`;
+const LONG = `${PARENT}/long.html`;
+
+async function capture(page: Page, prism: any, url: string) {
+  await page.goto(url);
+  await page.waitForTimeout(150);
+  await prism.open(page);
+  const t = Date.now();
+  await page.keyboard.press('Enter');
+  await prism.waitForLog('clipboard', t);
+}
+
+// OCR runs in the background after each capture; wait until every capture has been read.
+async function waitForOcr(prism: any, timeout = 60_000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const unread = await prism.sw.evaluate(async () => {
+      const db: IDBDatabase = await new Promise((r) => {
+        const q = indexedDB.open('prism');
+        q.onsuccess = () => r(q.result);
+      });
+      const all: any[] = await new Promise((r) => {
+        const q = db.transaction('captures').objectStore('captures').getAll();
+        q.onsuccess = () => r(q.result);
+      });
+      return all.filter((c) => c.ocrText === undefined).length;
+    });
+    if (unread === 0) return;
+    await new Promise((r) => setTimeout(r, 300));
+  }
+  throw new Error('OCR did not finish');
+}
+
+async function openLibrary(prism: any, context: any): Promise<Page> {
+  const lib: Page = await context.newPage();
+  await lib.goto(`chrome-extension://${new URL(prism.sw.url()).host}/library.html`);
+  return lib;
+}
+
+const cards = (lib: Page) => lib.getByRole('option');
+
+test('shows captures newest first with title and site', async ({ page, prism, context }) => {
+  await capture(page, prism, LONG);
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(2);
+  await expect(cards(lib).first()).toHaveAccessibleName('Prism test · cross-origin iframe');
+  await expect(lib.getByRole('button', { name: /localhost:5174/ })).toContainText('2');
+});
+
+test('finds a capture by text that only appears inside the image (OCR)', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  await capture(page, prism, LONG);
+  await waitForOcr(prism);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(2);
+  // "hover" is on the iframe page's screen, not in either title or URL.
+  await lib.keyboard.press('/');
+  await lib.keyboard.type('hover');
+  await expect(cards(lib)).toHaveCount(1);
+  await expect(cards(lib).first()).toHaveAccessibleName('Prism test · cross-origin iframe');
+  await lib.getByRole('searchbox').fill('qwertyzz');
+  await expect(lib.getByText('Nothing matches “qwertyzz”.')).toBeVisible();
+});
+
+test('trash and restore from the keyboard', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Backspace');
+  await expect(lib.getByText('No captures yet.')).toBeVisible();
+  await lib.getByRole('button', { name: /Trash/ }).click();
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('r');
+  await expect(lib.getByText('Trash is empty.')).toBeVisible();
+  await lib.getByRole('button', { name: /All captures/ }).click();
+  await expect(cards(lib)).toHaveCount(1);
+});
+
+test('delete forever needs a second press', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Backspace');
+  await expect(lib.getByText('No captures yet.')).toBeVisible();
+  await lib.getByRole('button', { name: /Trash/ }).click();
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Backspace');
+  await expect(lib.getByText('Press again to delete forever.')).toBeVisible();
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('Backspace');
+  await expect(lib.getByText('Trash is empty.')).toBeVisible();
+});
+
+test('space previews, escape closes', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(1);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press(' ');
+  await expect(lib.getByRole('dialog', { name: 'Preview' })).toBeVisible();
+  await lib.keyboard.press('Escape');
+  await expect(lib.getByRole('dialog')).toHaveCount(0);
+});

@@ -1,10 +1,12 @@
-// Engine room: reads tab-capture frames for full-page method B (SPEC §19 R1).
+// Engine room: reads tab-capture frames for full-page method B (SPEC §19 R1), and runs OCR (SPEC §11).
 // Frames come straight off the track (WebCodecs), because an offscreen document never renders,
 // so <video> + requestVideoFrameCallback never fires here.
 
 import type { ToOffscreen } from '@/lib/messages';
 import { Stitcher } from '@/lib/image';
 import { saveBlob } from '@/lib/store';
+import { getCapture, setOcrText } from '@/lib/captures';
+import { createWorker, OEM, type Worker } from 'tesseract.js';
 
 // Tab capture emits a frame only when the page changes. On a still page the only change is our scroll,
 // so any frame after it shows the scrolled page; on an animated page the newest frame does too, because
@@ -70,6 +72,55 @@ async function handle(msg: ToOffscreen) {
       await saveBlob('latest', await s.finish());
       return { timeouts, waited, clipped: s.clipped, scale: s.scale };
     }
+    case 'ocr':
+      for (const id of msg.ids) if (!queue.includes(id)) queue.push(id);
+      void drain();
+      return true;
+  }
+}
+
+// ── OCR ──────────────────────────────────────────────────────────────────────
+// One Tesseract worker, created on first use, fed one capture at a time.
+// Everything it needs ships inside the extension, so nothing is downloaded.
+
+const OCR_MAX_HEIGHT = 8000; // very tall full pages: read the top part, keep indexing time bounded
+const queue: string[] = [];
+let draining = false;
+let ocr: Promise<Worker> | undefined;
+
+const ocrWorker = () =>
+  (ocr ??= createWorker('eng', OEM.LSTM_ONLY, {
+    workerPath: browser.runtime.getURL('/ocr/worker.min.js'),
+    corePath: browser.runtime.getURL('/ocr/tesseract-core-simd-lstm.wasm.js'),
+    langPath: new URL('/ocr', location.origin).href,
+    workerBlobURL: false,
+    gzip: true,
+    cacheMethod: 'none',
+  }));
+
+async function drain() {
+  if (draining) return;
+  draining = true;
+  try {
+    while (queue.length) {
+      const id = queue.shift()!;
+      const c = await getCapture(id);
+      if (!c || c.ocrText !== undefined) continue;
+      try {
+        const bmp = await createImageBitmap(c.blob);
+        const h = Math.min(bmp.height, OCR_MAX_HEIGHT);
+        const canvas = new OffscreenCanvas(bmp.width, h);
+        canvas.getContext('2d')!.drawImage(bmp, 0, 0);
+        bmp.close();
+        const { data } = await (await ocrWorker()).recognize(await canvas.convertToBlob());
+        await setOcrText(id, data.text.replace(/\s+/g, ' ').trim());
+      } catch (e) {
+        console.warn('OCR failed', id, e);
+        await setOcrText(id, '');
+      }
+    }
+  } finally {
+    draining = false;
   }
 }
 
