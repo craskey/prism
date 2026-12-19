@@ -10,7 +10,7 @@ export type Env = {
   dpr: number;
 };
 
-export type CaptureKind = 'area' | 'element' | 'visible' | 'full-page' | 'delayed' | 'repeat';
+export type CaptureKind = 'area' | 'element' | 'visible' | 'full-page' | 'scroll' | 'delayed' | 'repeat';
 
 export type CaptureMeta = {
   kind: CaptureKind;

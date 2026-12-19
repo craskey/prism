@@ -1,4 +1,4 @@
-import type { PageMetrics, Saved, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
+import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
 import { latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
@@ -113,7 +113,7 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     case 'capture-visible':
       return captureVisible(tab.windowId!);
     case 'full-page':
-      return fullPage(tab, msg.meta);
+      return fullPage(tab, msg.meta, msg.target);
     case 'probe-frames':
       return probeFrames(tab.id!);
     case 'log':
@@ -150,25 +150,26 @@ function scrollPositions(m: PageMetrics): number[] {
 }
 
 // Method B by default (tab capture, fast); method A when tab capture is unavailable (SPEC §19 R1).
-async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta): Promise<Saved> {
+// The same engine captures a whole page or one scrolling box (SPEC §6 "Scrollable element").
+async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta, target: ScrollTarget): Promise<Saved> {
   const t0 = performance.now();
   let result: { blob: Blob; scale: number };
   try {
-    result = await fullPageB(tab);
+    result = await fullPageB(tab, target);
   } catch (e) {
     await log({ spike: 'full-page-B', ok: false, detail: `Falling back to A: ${String(e)}`, url: tab.url });
-    result = await fullPageA(tab);
+    result = await fullPageA(tab, target);
   }
   const { blob, scale } = result;
   const capture = await store(blob, { ...meta, scale });
   return { id: capture.id, dataUrl: await blobToDataUrl(blob), ms: Math.round(performance.now() - t0) };
 }
 
-async function fullPageA(tab: Browser.tabs.Tab): Promise<{ blob: Blob; scale: number }> {
+async function fullPageA(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number }> {
   const t0 = performance.now();
-  const m = await sendToTab<PageMetrics>(tab.id!, { type: 'fp-prepare' });
+  const m = await sendToTab<PageMetrics>(tab.id!, { type: 'fp-prepare', target });
   const ys = scrollPositions(m);
-  const stitcher = new Stitcher(m.viewportWidth, m.scrollHeight);
+  const stitcher = new Stitcher(m.clip, m.scrollHeight, m.viewportWidth);
   try {
     for (const [index, y] of ys.entries()) {
       const actualY = await sendToTab<number>(tab.id!, { type: 'fp-scroll', y, index });
@@ -185,17 +186,17 @@ async function fullPageA(tab: Browser.tabs.Tab): Promise<{ blob: Blob; scale: nu
     spike: 'full-page-A',
     ok: true,
     ms,
-    detail: `${ys.length} screens · ${Math.round(ms / ys.length)} ms/screen · ${m.viewportWidth}×${m.scrollHeight} @${stitcher.scale}x${stitcher.clipped ? ' · CLIPPED at canvas limit' : ''}`,
+    detail: `${target} · ${ys.length} screens · ${Math.round(ms / ys.length)} ms/screen · ${Math.round(m.clip.width)}×${m.scrollHeight} @${stitcher.scale}x${stitcher.clipped ? ' · CLIPPED at canvas limit' : ''}`,
     url: tab.url,
   });
   return { blob, scale: stitcher.scale };
 }
 
-async function fullPageB(tab: Browser.tabs.Tab): Promise<{ blob: Blob; scale: number }> {
+async function fullPageB(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number }> {
   const t0 = performance.now();
   const streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id! });
   await ensureOffscreen();
-  const m = await sendToTab<PageMetrics>(tab.id!, { type: 'fp-prepare' });
+  const m = await sendToTab<PageMetrics>(tab.id!, { type: 'fp-prepare', target });
   const ys = scrollPositions(m);
   const sendOff = <T>(msg: ToOffscreen) => browser.runtime.sendMessage(msg) as Promise<T>;
   let detail: string;
@@ -209,6 +210,7 @@ async function fullPageB(tab: Browser.tabs.Tab): Promise<{ blob: Blob; scale: nu
       viewportHeight: m.viewportHeight,
       dpr: m.dpr,
       totalHeight: m.scrollHeight,
+      clip: m.clip,
     });
     if (started.error) throw new Error(started.error);
     let prevY = m.scrollY;
@@ -222,7 +224,7 @@ async function fullPageB(tab: Browser.tabs.Tab): Promise<{ blob: Blob; scale: nu
     const fin = await sendOff<{ timeouts: number; waited: number; clipped: boolean; scale: number; error?: string }>({ to: 'offscreen', type: 'b-finish' });
     if (fin.error) throw new Error(fin.error);
     scale = fin.scale;
-    detail = `${ys.length} screens · stream ${started.videoWidth}×${started.videoHeight} · ${fin.timeouts} frame timeouts · ${fin.waited} ms waiting for frames${fin.clipped ? ' · CLIPPED' : ''}`;
+    detail = `${target} · ${ys.length} screens · stream ${started.videoWidth}×${started.videoHeight} · ${fin.timeouts} frame timeouts · ${fin.waited} ms waiting for frames${fin.clipped ? ' · CLIPPED' : ''}`;
   } finally {
     await sendToTab(tab.id!, { type: 'fp-restore' });
   }

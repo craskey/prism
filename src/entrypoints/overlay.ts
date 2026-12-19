@@ -3,7 +3,7 @@
 // so hover menus stay open and area/element/visible captures are instant crops with no flash.
 
 import type { CaptureKind, CaptureMeta, Env } from '@/lib/captures';
-import type { PageMetrics, Rect, Saved, ToBackground, ToOverlay } from '@/lib/messages';
+import type { PageMetrics, Rect, Saved, ScrollTarget, ToBackground, ToOverlay } from '@/lib/messages';
 import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
@@ -161,7 +161,7 @@ function mount() {
     bar.querySelector('[data-a="element"]')!.classList.toggle('on', m === 'element');
     hl.hidden = true;
     loupe.hidden = m !== 'area';
-    hint.textContent = m === 'area' ? 'Drag to select · click an element · C copies color' : 'Click to capture · ↑ parent · ↓ child · Space for area';
+    hint.textContent = m === 'area' ? 'Drag to select · click an element · C copies color' : 'Click to capture · ⇧ click a scrolling box for all of it · ↑ parent · ↓ child · Space for area';
     hit = null;
     ups.length = 0;
     if (m === 'element') {
@@ -215,7 +215,7 @@ function mount() {
     captureRect('visible', { x: 0, y: 0, width: innerWidth, height: innerHeight });
   }
 
-  function captureFullPage() {
+  function captureFullPage(target: ScrollTarget = 'page') {
     const t0 = performance.now();
     let resolveBlob!: (b: Blob) => void;
     let rejectBlob!: (e: unknown) => void;
@@ -227,13 +227,14 @@ function mount() {
     close();
     (async () => {
       try {
-        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta('full-page', scale) });
+        const kind = target === 'box' ? 'scroll' : 'full-page';
+        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta(kind, scale), target });
         if (saved.error) throw new Error(saved.error);
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;
         shutter();
         thumb(saved.dataUrl, saved.id, c.ok);
-        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `full-page${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `${kind}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
       } catch (e) {
         rejectBlob(e);
         void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: false, detail: `full-page failed: ${String(e)}`, url: location.href } });
@@ -354,15 +355,37 @@ function mount() {
     showHit(h);
   }
 
+  // The nearest ancestor that scrolls vertically (chat panels, tables, code blocks).
+  function scrollBoxOf(el: Element | null): HTMLElement | null {
+    for (let e = el; e && e !== document.documentElement && e !== document.body; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      if (/(auto|scroll|overlay)/.test(s.overflowY) && e.scrollHeight > e.clientHeight + 4) return e as HTMLElement;
+    }
+    return null;
+  }
+
+  let shift = false;
+  let box: HTMLElement | null = null; // scrolling box around the current hit, if any
+
+  // Holding Shift turns the highlight into the whole scrolling box.
   function showHit(h: Hit | null) {
     hit = h;
+    box = scrollBoxOf(h?.el ?? null);
     if (!h) {
       hl.hidden = true;
       return;
     }
+    const shown = shift && box ? rectHit(box) : h;
     hl.hidden = false;
-    Object.assign(hl.style, { left: `${h.rect.x}px`, top: `${h.rect.y}px`, width: `${h.rect.width}px`, height: `${h.rect.height}px` });
-    (hl.firstElementChild as HTMLElement).textContent = h.label;
+    hl.classList.toggle('box', shift && !!box);
+    Object.assign(hl.style, { left: `${shown.rect.x}px`, top: `${shown.rect.y}px`, width: `${shown.rect.width}px`, height: `${shown.rect.height}px` });
+    (hl.firstElementChild as HTMLElement).textContent =
+      shift && box ? `⇅ Whole scrolling box · ${box.scrollHeight} px tall` : box ? `${shown.label} · ⇧ whole scrolling box` : shown.label;
+  }
+
+  function captureBox(b: HTMLElement) {
+    scrollBox = b;
+    captureFullPage('box');
   }
 
   // ── events ──────────────────────────────────────────────────────────────────
@@ -372,7 +395,10 @@ function mount() {
     e.preventDefault();
     if (e.button === 2) return close();
     if (e.button !== 0) return;
-    if (mode === 'element') return void (hit && captureRect('element', hit.rect));
+    if (mode === 'element') {
+      if (e.shiftKey && box) return captureBox(box);
+      return void (hit && captureRect('element', hit.rect));
+    }
     const p = snap(e.clientX, e.clientY, e.altKey);
     drag = { x0: p.x, y0: p.y, x: p.x, y: p.y };
     stage.setPointerCapture(e.pointerId);
@@ -404,7 +430,9 @@ function mount() {
     if (r.width < CLICK_PX && r.height < CLICK_PX) {
       // A click in area mode captures the element under the pointer.
       const h = await hitAt(e.clientX, e.clientY, host);
-      if (h) captureRect('element', h.rect);
+      const b = e.shiftKey ? scrollBoxOf(h?.el ?? null) : null;
+      if (b) captureBox(b);
+      else if (h) captureRect('element', h.rect);
       return;
     }
     captureRect('area', r);
@@ -441,7 +469,8 @@ function mount() {
             setMode(mode === 'area' ? 'element' : 'area');
             return true;
           case 'Enter':
-            if (mode === 'element' && hit) captureRect('element', hit.rect);
+            if (mode === 'element' && e.shiftKey && box) captureBox(box);
+            else if (mode === 'element' && hit) captureRect('element', hit.rect);
             else captureVisible();
             return true;
           case 'f':
@@ -474,6 +503,20 @@ function mount() {
     },
     true,
   );
+
+  const onShift = (e: KeyboardEvent) => {
+    if (e.key !== 'Shift' || !open || mode !== 'element') return;
+    shift = e.type === 'keydown';
+    showHit(hit);
+  };
+  window.addEventListener('keydown', onShift, true);
+  window.addEventListener('keyup', onShift, true);
+  stage.addEventListener('pointermove', (e) => {
+    if (e.shiftKey !== shift && mode === 'element') {
+      shift = e.shiftKey;
+      showHit(hit);
+    }
+  });
 
   window.addEventListener('resize', () => open && close());
 
@@ -552,35 +595,60 @@ function mount() {
 
   // ── full page helpers (driven by the background) ────────────────────────────
 
+  // One scroller for both targets: the page, or the scrolling box the user picked.
   let hiddenFixed: { el: HTMLElement; value: string; priority: string }[] = [];
   let restoreY = 0;
   let restoreBehavior = '';
+  let scrollBox: HTMLElement | null = null; // set when a box capture starts
+  let active: { target: ScrollTarget; el: HTMLElement } | null = null;
 
-  async function fpPrepare(): Promise<PageMetrics> {
+  const scrollerOf = (target: ScrollTarget) => (target === 'box' && scrollBox ? scrollBox : document.documentElement);
+  const getY = () => (active?.target === 'box' ? active.el.scrollTop : scrollY);
+  const setY = (y: number) => (active?.target === 'box' ? (active.el.scrollTop = y) : scrollTo(0, y));
+
+  async function fpPrepare(target: ScrollTarget): Promise<PageMetrics> {
     host.style.display = 'none';
     await twoFrames();
-    restoreY = scrollY;
-    restoreBehavior = document.documentElement.style.scrollBehavior;
-    document.documentElement.style.scrollBehavior = 'auto';
+    const el = scrollerOf(target);
+    active = { target: el === document.documentElement ? 'page' : 'box', el };
+    restoreY = getY();
+    restoreBehavior = el.style.scrollBehavior;
+    el.style.scrollBehavior = 'auto';
     const lazy = [...document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')];
     lazy.forEach((img) => (img.loading = 'eager'));
     await Promise.race([Promise.allSettled(lazy.map((img) => img.decode())), sleep(1500)]);
+    if (active.target === 'box') {
+      // The box's client area (inside borders, without its scrollbar).
+      const r = el.getBoundingClientRect();
+      return {
+        scrollHeight: el.scrollHeight,
+        viewportHeight: el.clientHeight,
+        viewportWidth: innerWidth,
+        clip: { x: r.left + el.clientLeft, y: r.top + el.clientTop, width: el.clientWidth, height: el.clientHeight },
+        dpr: devicePixelRatio,
+        scrollY: el.scrollTop,
+      };
+    }
     return {
       scrollHeight: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
-      viewportWidth: innerWidth,
       viewportHeight: innerHeight,
+      viewportWidth: innerWidth,
+      clip: { x: 0, y: 0, width: innerWidth, height: innerHeight },
       dpr: devicePixelRatio,
       scrollY,
     };
   }
 
   async function fpScroll(y: number, index: number): Promise<number> {
-    scrollTo(0, y);
+    setY(y);
     // After the first screen, fixed and sticky elements would repeat on every frame.
     if (index === 1) {
-      for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+      const scope = active?.target === 'box' ? active.el : document.body;
+      const candidates = [...scope.querySelectorAll<HTMLElement>('*'), ...(scope === document.body ? [] : document.body.querySelectorAll<HTMLElement>('*'))];
+      for (const el of new Set(candidates)) {
         const pos = getComputedStyle(el).position;
-        if (pos === 'fixed' || pos === 'sticky') {
+        // Inside a box only its own sticky rows repeat; fixed elements anywhere could overlap it.
+        if (pos === 'fixed' || (pos === 'sticky' && scope.contains(el))) {
           hiddenFixed.push({ el, value: el.style.getPropertyValue('visibility'), priority: el.style.getPropertyPriority('visibility') });
           el.style.setProperty('visibility', 'hidden', 'important');
         }
@@ -588,14 +656,15 @@ function mount() {
     }
     await twoFrames();
     await sleep(60);
-    return scrollY;
+    return getY();
   }
 
   function fpRestore() {
     hiddenFixed.forEach(({ el, value, priority }) => el.style.setProperty('visibility', value, priority));
     hiddenFixed = [];
-    scrollTo(0, restoreY);
-    document.documentElement.style.scrollBehavior = restoreBehavior;
+    setY(restoreY);
+    if (active) active.el.style.scrollBehavior = restoreBehavior;
+    active = null;
     host.style.display = '';
   }
 
@@ -616,7 +685,7 @@ function mount() {
         twoFrames().then(() => sendResponse(true));
         return true;
       case 'fp-prepare':
-        fpPrepare().then(sendResponse);
+        fpPrepare(msg.target).then(sendResponse);
         return true;
       case 'fp-scroll':
         fpScroll(msg.y, msg.index).then(sendResponse);

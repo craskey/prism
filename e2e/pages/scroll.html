@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Prism test · scrolling box</title>
+<style>
+body{font:15px/1.6 system-ui;max-width:900px;margin:32px auto;padding:0 16px;background:#fff}
+#chat{height:300px;width:420px;overflow-y:auto;border:6px solid #ccc;border-radius:6px;margin-top:16px}
+#chat header{position:sticky;top:0;background:#1d1d27;color:#fff;padding:8px 12px;font-weight:600}
+.row{height:40px;display:flex;align-items:center;padding:0 12px;color:#fff;font-weight:600}
+.row:nth-child(odd){background:#00a0ff}
+.row:nth-child(even){background:#ff2a9d}
+.row.last{background:#22c55e}
+</style></head>
+<body>
+<h1>Scrolling box</h1>
+<p>The panel below scrolls. Element mode, hold Shift, click: the whole panel is captured.</p>
+<div id="chat"><header>Chat · sticky header</header>
+<div class="row">Message 1</div>
+<div class="row">Message 2</div>
+<div class="row">Message 3</div>
+<div class="row">Message 4</div>
+<div class="row">Message 5</div>
+<div class="row">Message 6</div>
+<div class="row">Message 7</div>
+<div class="row">Message 8</div>
+<div class="row">Message 9</div>
+<div class="row">Message 10</div>
+<div class="row">Message 11</div>
+<div class="row">Message 12</div>
+<div class="row">Message 13</div>
+<div class="row">Message 14</div>
+<div class="row">Message 15</div>
+<div class="row">Message 16</div>
+<div class="row">Message 17</div>
+<div class="row">Message 18</div>
+<div class="row">Message 19</div>
+<div class="row">Message 20</div>
+<div class="row">Message 21</div>
+<div class="row">Message 22</div>
+<div class="row">Message 23</div>
+<div class="row">Message 24</div>
+<div class="row">Message 25</div>
+<div class="row">Message 26</div>
+<div class="row">Message 27</div>
+<div class="row">Message 28</div>
+<div class="row">Message 29</div>
+<div class="row last">Last message</div>
+</div>
+<p style="height:600px">Content below the panel.</p>
+</body></html>

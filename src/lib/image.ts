@@ -28,8 +28,10 @@ export async function crop(dataUrl: string, rect: Rect, viewportWidth: number): 
   return { blob: await canvas.convertToBlob({ type: 'image/png' }), scale };
 }
 
-// Collects viewport-sized frames at known scroll offsets (CSS px) into one tall image.
-// The canvas is sized from the first frame, so output keeps the frames' real resolution.
+// Collects frames of a scrolling region at known scroll offsets (CSS px) into one tall image.
+// `clip` is the region's visible box inside the tab viewport: the whole viewport for a full page,
+// a scrolling box's client area otherwise. The canvas is sized from the first frame, so output
+// keeps the frames' real resolution.
 export class Stitcher {
   private canvas?: OffscreenCanvas;
   private ctx?: OffscreenCanvasRenderingContext2D;
@@ -37,19 +39,21 @@ export class Stitcher {
   clipped = false;
 
   constructor(
-    private viewportWidth: number,
+    private clip: Rect,
     private totalHeight: number,
+    private viewportWidth: number,
   ) {}
 
-  add(frame: CanvasImageSource, frameWidth: number, frameHeight: number, scrollY: number) {
+  add(frame: CanvasImageSource, frameWidth: number, _frameHeight: number, scrollY: number) {
+    const s = (this.scale = this.canvas ? this.scale : frameWidth / this.viewportWidth);
+    const c = { x: Math.round(this.clip.x * s), y: Math.round(this.clip.y * s), w: Math.round(this.clip.width * s), h: Math.round(this.clip.height * s) };
     if (!this.canvas) {
-      this.scale = frameWidth / this.viewportWidth;
-      const h = Math.round(this.totalHeight * this.scale);
+      const h = Math.round(this.totalHeight * s);
       this.clipped = h > MAX_CANVAS_HEIGHT;
-      this.canvas = new OffscreenCanvas(frameWidth, Math.min(h, MAX_CANVAS_HEIGHT));
+      this.canvas = new OffscreenCanvas(c.w, Math.min(h, MAX_CANVAS_HEIGHT));
       this.ctx = this.canvas.getContext('2d')!;
     }
-    this.ctx!.drawImage(frame, 0, Math.round(scrollY * this.scale), frameWidth, frameHeight);
+    this.ctx!.drawImage(frame, c.x, c.y, c.w, c.h, 0, Math.round(scrollY * s), c.w, c.h);
   }
 
   finish = () => this.canvas!.convertToBlob({ type: 'image/png' });

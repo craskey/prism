@@ -291,7 +291,7 @@
   function daysLeft(c: Capture) {
     return Math.max(0, TRASH_DAYS - Math.floor((Date.now() - (c.deletedAt ?? 0)) / 86400000));
   }
-  const KIND: Record<string, string> = { 'full-page': 'Full page', element: 'Element', area: 'Area', visible: 'Visible', delayed: 'Delayed', repeat: 'Area' };
+  const KIND: Record<string, string> = { scroll: 'Scrolling box', 'full-page': 'Full page', element: 'Element', area: 'Area', visible: 'Visible', delayed: 'Delayed', repeat: 'Area' };
   // Chrome's favicon cache for extensions (needs the "favicon" permission).
   const favicon = (url: string) => `${location.origin}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`;
 
@@ -387,7 +387,7 @@
             aria-label={displayTitle(c)}
           >
             <!-- Page-sized captures fill the card from the top; small ones (elements, areas) sit whole inside it. -->
-            <div class="thumb" class:fit={c.kind !== 'visible' && c.kind !== 'full-page' && c.kind !== 'delayed'}>
+            <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed'].includes(c.kind)}>
               <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
               <span class="kind">{KIND[c.kind] ?? c.kind}</span>
               {#if c.edit?.layers.length || c.edit?.crop}<span class="edited" title="Edited">Edited</span>{/if}

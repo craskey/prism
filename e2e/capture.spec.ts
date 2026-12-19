@@ -178,3 +178,38 @@ test.describe('capture', () => {
     expect(near(await img.pixel(Math.round(1150 * scale), Math.round(740 * scale)), WHITE)).toBe(true);
   });
 });
+
+test.describe('scrolling box', () => {
+  test('shift-click in element mode captures the whole scrolling box, header once', async ({ page, prism }) => {
+    await page.goto(`${PARENT}/scroll.html`);
+    const m = await page.evaluate(() => {
+      const el = document.getElementById('chat')!;
+      el.scrollTop = 120; // the user had scrolled a bit; Prism must put it back
+      return { clientWidth: el.clientWidth, clientHeight: el.clientHeight, scrollHeight: el.scrollHeight };
+    });
+    const row = (await page.locator('.row').nth(4).boundingBox())!;
+    await prism.open(page);
+    await page.keyboard.press(' ');
+    await page.mouse.move(row.x + 40, row.y + 10);
+    await page.mouse.move(row.x + 50, row.y + 20);
+    await page.waitForTimeout(150);
+    const t = Date.now();
+    await page.keyboard.down('Shift');
+    await page.mouse.click(row.x + 50, row.y + 20);
+    await page.keyboard.up('Shift');
+    const clip = await prism.waitForLog('clipboard', t, 45_000);
+    expect(clip.ok, clip.detail).toBe(true);
+    expect(clip.detail).toContain('scroll');
+
+    const img = await prism.latest();
+    const scale = img.width / m.clientWidth;
+    expect(Math.abs(img.height - m.scrollHeight * scale)).toBeLessThanOrEqual(2);
+    // Sticky header at the very top, and not again one screen down.
+    expect(near(await img.pixel(10, Math.round(10 * scale)), HEADER_RGB)).toBe(true);
+    expect(near(await img.pixel(10, Math.round((m.clientHeight + 8) * scale)), HEADER_RGB)).toBe(false);
+    // The last message is in the picture.
+    expect(near(await img.pixel(10, img.height - Math.round(10 * scale)), [0x22, 0xc5, 0x5e])).toBe(true);
+    // And the box is scrolled back to where the user left it.
+    expect(await page.evaluate(() => document.getElementById('chat')!.scrollTop)).toBe(120);
+  });
+});

@@ -31,6 +31,7 @@ export const CSS = /* css */ `
   font-size: 11px; color: var(--text); white-space: nowrap;
 }
 .hl { position: absolute; border: 2px solid var(--signal); background: rgba(107,138,255,.12); border-radius: 2px; transition: all 60ms linear; }
+.hl.box { border-style: dashed; background: rgba(107,138,255,.08); }
 .hl span {
   position: absolute; top: -24px; left: -2px; padding: 2px 6px; border-radius: 4px;
   background: var(--signal); color: var(--on-signal); font-size: 11px; white-space: nowrap;

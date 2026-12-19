@@ -4,12 +4,16 @@ import type { CaptureMeta } from './captures';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
+// A scrolling region: the page, or a scrolling box inside it.
+export type ScrollTarget = 'page' | 'box';
+
 export type PageMetrics = {
-  scrollHeight: number;
-  viewportWidth: number;
-  viewportHeight: number;
+  scrollHeight: number; // of the region
+  viewportHeight: number; // the region's visible height
+  viewportWidth: number; // the tab viewport's width (for scale)
+  clip: Rect; // the region's visible box inside the tab viewport
   dpr: number;
-  scrollY: number;
+  scrollY: number; // the region's scroll position before capture
 };
 
 // content script → background
@@ -17,7 +21,7 @@ export type ToBackground =
   | { to: 'bg'; type: 'overlay-painted'; t0: number; warm: boolean }
   | { to: 'bg'; type: 'save'; dataUrl: string; meta: CaptureMeta }
   | { to: 'bg'; type: 'capture-visible' }
-  | { to: 'bg'; type: 'full-page'; meta: CaptureMeta }
+  | { to: 'bg'; type: 'full-page'; meta: CaptureMeta; target: ScrollTarget }
   | { to: 'bg'; type: 'probe-frames' }
   | { to: 'bg'; type: 'log'; entry: Omit<SpikeEntry, 'id' | 'at'> }
   | { to: 'bg'; type: 'open-capture'; id: string }
@@ -34,13 +38,13 @@ export type ToOverlay =
   | { type: 'open'; snapshot: string; t0: number }
   | { type: 'repeat'; snapshot: string }
   | { type: 'prepare-capture' }
-  | { type: 'fp-prepare' }
+  | { type: 'fp-prepare'; target: ScrollTarget }
   | { type: 'fp-scroll'; y: number; index: number }
   | { type: 'fp-restore' };
 
 // background → offscreen document
 export type ToOffscreen =
-  | { to: 'offscreen'; type: 'b-start'; streamId: string; viewportWidth: number; viewportHeight: number; dpr: number; totalHeight: number }
+  | { to: 'offscreen'; type: 'b-start'; streamId: string; viewportWidth: number; viewportHeight: number; dpr: number; totalHeight: number; clip: Rect }
   | { to: 'offscreen'; type: 'b-grab'; y: number; scrolledAt: number }
   | { to: 'offscreen'; type: 'b-finish' }
   | { to: 'offscreen'; type: 'ocr'; ids: string[] }

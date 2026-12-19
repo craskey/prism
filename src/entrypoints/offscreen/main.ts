@@ -52,7 +52,7 @@ async function handle(msg: ToOffscreen) {
       });
       readFrames(stream.getVideoTracks()[0]!);
       if (!(await frameAfter(0, 2000))) throw new Error('Tab capture produced no frames');
-      stitcher = new Stitcher(msg.viewportWidth, msg.totalHeight);
+      stitcher = new Stitcher(msg.clip, msg.totalHeight, msg.viewportWidth);
       timeouts = 0;
       waited = 0;
       return { videoWidth: latest!.displayWidth, videoHeight: latest!.displayHeight };
