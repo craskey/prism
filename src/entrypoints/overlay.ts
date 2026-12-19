@@ -546,6 +546,29 @@ function mount() {
 
   window.addEventListener('resize', () => open && close());
 
+  // Right after a capture, while its thumbnail is up: E edits it, L opens the Library, Esc dismisses.
+  // Never while the overlay is open or while you're typing in the page.
+  const typing = () => {
+    const a = document.activeElement as HTMLElement | null;
+    return !!a && (a.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  };
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      const latest = thumbs.lastElementChild as HTMLElement | null;
+      if (open || !latest || typing() || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+      const k = e.key.toLowerCase();
+      if (k === 'e') void send({ to: 'bg', type: 'open-capture', id: latest.dataset.id! });
+      else if (k === 'l') void send({ to: 'bg', type: 'open-library' });
+      else if (e.key === 'Escape') thumbs.replaceChildren();
+      else return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (k !== 'escape') thumbs.replaceChildren();
+    },
+    true,
+  );
+
   // ── thumbnails ──────────────────────────────────────────────────────────────
 
   function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0) {
@@ -555,9 +578,9 @@ function mount() {
     el.innerHTML = `<canvas></canvas>
 <p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
 <div class="actions">
-  <button data-t="copy">Copy</button><button data-t="edit">Edit</button><button data-t="save">Save</button>
+  <button data-t="copy">Copy</button><button data-t="edit">Edit <kbd>E</kbd></button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>
-  <div class="menu" hidden><button data-t="text">Copy text</button><button data-t="env">Copy environment</button><button data-t="library">Open Library</button><button data-t="delete">Delete</button></div>
+  <div class="menu" hidden><button data-t="text">Copy text</button><button data-t="env">Copy environment</button><button data-t="library">Open Library <kbd>L</kbd></button><button data-t="delete">Delete</button></div>
 </div>`;
     const blob = base64ToBlob(dataUrl);
     const canvas = el.querySelector('canvas')!;
@@ -616,6 +639,7 @@ function mount() {
     let timer = setTimeout(() => el.remove(), THUMB_MS);
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', () => (timer = setTimeout(() => el.remove(), THUMB_MS)));
+    el.dataset.id = id;
     thumbs.append(el);
   }
 

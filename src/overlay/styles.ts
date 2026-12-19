@@ -111,6 +111,7 @@ export const CSS = /* css */ `
 .thumb button:hover { background: var(--surface-2); }
 .thumb button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 .thumb button.more { flex: 0 0 32px; }
+.thumb kbd { font: 10px/1 'JetBrains Mono', ui-monospace, monospace; color: var(--muted); padding: 1px 4px; margin-left: 2px; border: 1px solid var(--line); border-radius: 4px; }
 .menu {
   position: absolute; right: 0; bottom: 34px; min-width: 180px; padding: 4px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.35);

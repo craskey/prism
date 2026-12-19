@@ -213,3 +213,36 @@ test.describe('scrolling box', () => {
     expect(await page.evaluate(() => document.getElementById('chat')!.scrollTop)).toBe(120);
   });
 });
+
+test.describe('after capture', () => {
+  test('E opens the capture in the editor, L opens the Library, only while the thumbnail is up', async ({ page, prism, context }) => {
+    await page.goto(IFRAME);
+    await prism.open(page);
+    let t = Date.now();
+    await page.keyboard.press('Enter');
+    await prism.waitForLog('clipboard', t);
+    const id = (await prism.sw.evaluate(() => (globalThis as any).__prismTest.latestCapture())).id;
+    await page.waitForTimeout(300);
+
+    const editor = context.waitForEvent('page');
+    await page.keyboard.press('e');
+    expect((await editor).url()).toContain(`/editor.html#${id}`);
+
+    // The thumbnail is gone after E, so L does nothing now...
+    await page.bringToFront();
+    const pages = context.pages().length;
+    await page.keyboard.press('l');
+    await page.waitForTimeout(300);
+    expect(context.pages().length).toBe(pages);
+
+    // ...but right after the next capture it opens the Library.
+    await prism.open(page);
+    t = Date.now();
+    await page.keyboard.press('Enter');
+    await prism.waitForLog('clipboard', t);
+    await page.waitForTimeout(300);
+    const library = context.waitForEvent('page');
+    await page.keyboard.press('l');
+    expect((await library).url()).toContain('/library.html');
+  });
+});
