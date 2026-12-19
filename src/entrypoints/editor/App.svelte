@@ -17,18 +17,23 @@
     type Frame,
     bounds,
     exportPng,
+    fitTextOnLine,
     hitTest,
     layersSvg,
     moved,
     normBox,
+    layoutRetext,
+    RETEXT_FONT,
+    type RetextTail,
     uid,
     type Box,
     type Doc,
     type Layer,
     type Pt,
   } from '@/editor/doc';
+  import { sampleColors } from '@/lib/mask';
 
-  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'redact' | 'mask' | 'step' | 'pen' | 'crop';
+  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'retext' | 'redact' | 'mask' | 'step' | 'pen' | 'crop';
 
   const TOOLS: { id: Tool; key: string; label: string; icon: string }[] = [
     { id: 'select', key: 'V', label: 'Select', icon: '<path d="M4 3l9 4.2-3.8 1.3L7.9 12.3z" fill="currentColor"/>' },
@@ -37,6 +42,7 @@
     { id: 'highlight', key: 'H', label: 'Highlighter', icon: '<path d="M9.5 2.5l4 4-6 6H3.5v-4z"/><path d="M2 14.5h12" stroke-opacity=".55"/>' },
     { id: 'spotlight', key: 'S', label: 'Spotlight', icon: '<rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="currentColor" fill-opacity=".28" stroke="none"/><rect x="5" y="5" width="6" height="6" rx="1"/>' },
     { id: 'text', key: 'T', label: 'Text', icon: '<path d="M3 4V3h10v1M8 3v10M6 13h4"/>' },
+    { id: 'retext', key: 'W', label: 'Edit text in image', icon: '<path d="M1.5 5V4h7v1M5 4v8M3.5 12h3"/><path d="M12.5 3v10M11 3h3M11 13h3"/>' },
     { id: 'redact', key: 'X', label: 'Redact (****)', icon: '<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7l1 1m0-1l-1 1M7.5 7l1 1m0-1l-1 1M10.5 7l1 1m0-1l-1 1" stroke-width="1.2"/>' },
     { id: 'mask', key: 'M', label: 'Mask (solid)', icon: '<rect x="2" y="4" width="12" height="8" rx="1.5" fill="currentColor"/>' },
     { id: 'step', key: 'N', label: 'Step number', icon: '<circle cx="8" cy="8" r="5.5"/><path d="M7 6.2l1.3-.9V11"/>' },
@@ -177,6 +183,7 @@
     | { kind: 'move'; start: Pt; original: Layer; moved: boolean }
     | { kind: 'handle'; which: 'a' | 'b' | 'br'; original: Layer }
     | { kind: 'text' }
+    | { kind: 'retext' }
     | null;
   let gesture: Gesture = null;
 
@@ -226,6 +233,115 @@
   let overText = $state(false);
   const textBoxes = $derived(textSel ? selectionBoxes(words, textSel.a, textSel.b) : []);
 
+  // ── Edit text: change words in the image ───────────────────────────────────
+  // Pick words Prism read (click one, or drag across a few on one line), type; the old words are
+  // covered with their own background and the new ones drawn at the same size, weight and colour.
+
+  type Retexting = { id: string | null; orig: Box; original: string; text: string; x: number; baseline: number; size: number; weight: number; bg: string; fg: string; tail?: RetextTail };
+  let retexting = $state<Retexting | null>(null);
+  let hoverWord = $state(-1);
+  // Widths come from SVG text, laid out exactly as the edit is drawn (canvas text lays out a few
+  // percent differently); heights from canvas, which reports the letters' real extent.
+  const measureCtx = document.createElement('canvas').getContext('2d')!;
+  const measureSvg = (() => {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    s.setAttribute('style', 'position:absolute;width:0;height:0;overflow:hidden;visibility:hidden');
+    s.setAttribute('aria-hidden', 'true');
+    const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    t.setAttribute('font-family', RETEXT_FONT);
+    t.setAttribute('xml:space', 'preserve');
+    s.append(t);
+    document.body.append(s);
+    return t;
+  })();
+  function measure(text: string, weight: number, size: number) {
+    measureCtx.font = `${weight} ${size}px ${RETEXT_FONT}`;
+    const m = measureCtx.measureText(text || ' ');
+    measureSvg.setAttribute('font-size', String(size));
+    measureSvg.setAttribute('font-weight', String(weight));
+    measureSvg.textContent = text || ' ';
+    return { width: measureSvg.getComputedTextLength(), ascent: m.actualBoundingBoxAscent, descent: m.actualBoundingBoxDescent };
+  }
+
+  // Nearest word to the point on the same line as `a` (an edit stays on one line).
+  function sameLineWord(a: number, p: Pt) {
+    const line = words[a]!.line;
+    let best = a;
+    let bestD = Infinity;
+    words.forEach((w, i) => {
+      if (w.line !== line) return;
+      const d = Math.abs((w.x0 + w.x1) / 2 - p.x);
+      if (d < bestD) (best = i), (bestD = d);
+    });
+    return best;
+  }
+
+  function openRetext(a: number, b: number) {
+    const [i, j] = [Math.min(a, b), Math.max(a, b)];
+    const ws = words.slice(i, j + 1);
+    const orig: Box = { x: Math.min(...ws.map((w) => w.x0)), y: Math.min(...ws.map((w) => w.y0)), width: 0, height: 0 };
+    orig.width = Math.max(...ws.map((w) => w.x1)) - orig.x;
+    orig.height = Math.max(...ws.map((w) => w.y1)) - orig.y;
+    const original = ws.map((w) => w.t).join(' ');
+    const lineWords = words.filter((w) => w.line === words[i]!.line);
+    const lineBox: Box = { x: lineWords[0]!.x0, y: Math.min(...lineWords.map((w) => w.y0)), width: lineWords.at(-1)!.x1 - lineWords[0]!.x0, height: Math.max(...lineWords.map((w) => w.y1)) - Math.min(...lineWords.map((w) => w.y0)) };
+    const fit = fitTextOnLine(orig, original, { box: lineBox, text: lineWords.map((w) => w.t).join(' ') }, measure);
+    const c = sampleColors(img!, orig);
+    // The rest of the line, in case the new words are shorter or longer and it has to move.
+    const rest = words.filter((w, k) => k > j && w.line === words[j]!.line);
+    const tail: RetextTail | undefined = rest.length
+      ? {
+          text: rest.map((w) => w.t).join(' '),
+          gap: rest[0]!.x0 - (orig.x + orig.width),
+          orig: { x: rest[0]!.x0, y: Math.min(...rest.map((w) => w.y0)), width: Math.max(...rest.map((w) => w.x1)) - rest[0]!.x0, height: Math.max(...rest.map((w) => w.y1)) - Math.min(...rest.map((w) => w.y0)) },
+        }
+      : undefined;
+    textSel = null;
+    retexting = { id: null, orig, original, text: original, x: orig.x, ...fit, bg: c.bg, fg: c.fg, ...(tail && { tail }) };
+  }
+
+  function startRetext(l: Extract<Layer, { type: 'retext' }>) {
+    selectedId = l.id;
+    retexting = { id: l.id, orig: l.orig, original: l.text, text: l.text, x: l.x, baseline: l.baseline, size: l.size, weight: l.weight, bg: l.bg, fg: l.color, ...(l.tail && { tail: l.tail }) };
+  }
+
+  function commitRetext(keep: boolean) {
+    const r = retexting;
+    retexting = null;
+    if (!r || !keep) return;
+    const text = r.text.replace(/\s+/g, ' ').trim();
+    if (!r.id && text === r.original) return; // nothing changed
+    const base = { orig: r.orig, text, x: r.x, baseline: r.baseline, size: r.size, weight: r.weight, ...(r.tail && { tail: r.tail }) };
+    const layer: Layer = { id: r.id ?? uid(), type: 'retext', ...base, ...layoutRetext(base, measure), bg: r.bg, color: r.fg, stroke: 0 };
+    if (r.id) return replaceLayer(layer);
+    commit({ ...doc, layers: [...doc.layers, layer] });
+  }
+
+  // If Prism guessed the weight wrong, one click fixes it (the cover follows the new width).
+  function setRetextWeight(weight: number) {
+    if (selected?.type !== 'retext') return;
+    const l = $state.snapshot(selected) as Extract<Layer, { type: 'retext' }>;
+    replaceLayer({ ...l, weight, ...layoutRetext({ ...l, weight }, measure) });
+  }
+
+  // The inline box sits on the words and looks like the result: same size, weight, colours.
+  function retextStyle(r: Retexting) {
+    if (!svg) return '';
+    const m = svg.getScreenCTM()!;
+    const wrap = svg.parentElement!.getBoundingClientRect();
+    const at = (x: number, y: number) => {
+      const p = svg!.createSVGPoint();
+      p.x = x;
+      p.y = y;
+      return p.matrixTransform(m);
+    };
+    const met = measure(r.text, r.weight, r.size);
+    const top = at(r.x, r.baseline - met.ascent - r.size * 0.15);
+    const font = r.size / px;
+    const width = Math.max(r.orig.width, met.width) / px + font * 0.8;
+    return `left:${top.x - wrap.left - 3}px;top:${top.y - wrap.top - 3}px;width:${width}px;font:${r.weight} ${font}px/${1.3} ${RETEXT_FONT};color:${r.fg};background:${r.bg}`;
+  }
+
   async function loadText(id: string) {
     const r = (await browser.runtime.sendMessage({ to: 'bg', type: 'ocr-now', id })) as { lines?: OcrLines } | undefined;
     ocrLines = r?.lines ?? [];
@@ -251,8 +367,20 @@
   }
 
   function onDown(e: PointerEvent) {
-    if (e.button !== 0 || editing) return;
+    if (e.button !== 0 || editing || retexting) return;
     const p = toImage(e);
+    if (tool === 'retext') {
+      e.preventDefault();
+      const hit = hitTest(doc.layers, p, 4 * px);
+      if (hit?.type === 'retext') return startRetext(hit);
+      if (!ocrLines) return flash('Still reading the text in this capture…');
+      const w = wordAt(words, p.x, p.y, 3 * px);
+      if (w < 0) return flash('Click a word to change it, or drag across a few words on one line.');
+      svg!.setPointerCapture(e.pointerId);
+      textSel = { a: w, b: w };
+      gesture = { kind: 'retext' };
+      return;
+    }
     if (tool === 'text') {
       // Keep focus where it is; the click would otherwise blur the text box that's about to open.
       e.preventDefault();
@@ -296,11 +424,19 @@
         const p = toImage(e);
         overText = !hitTest(doc.layers, p, 6 * px) && wordAt(words, p.x, p.y, 3 * px) >= 0;
       }
+      if (tool === 'retext' && !retexting) {
+        const p = toImage(e);
+        hoverWord = hitTest(doc.layers, p, 4 * px)?.type === 'retext' ? -1 : wordAt(words, p.x, p.y, 3 * px);
+      }
       return;
     }
     const p = toImage(e);
     if (gesture.kind === 'text') {
       textSel = { a: textSel!.a, b: nearestWord(words, p.x, p.y) };
+      return;
+    }
+    if (gesture.kind === 'retext') {
+      textSel = { a: textSel!.a, b: sameLineWord(textSel!.a, p) };
       return;
     }
     if (gesture.kind === 'move') {
@@ -332,6 +468,10 @@
   async function onUp() {
     const g = gesture;
     gesture = null;
+    if (g?.kind === 'retext' && textSel) {
+      hoverWord = -1;
+      return openRetext(textSel.a, textSel.b);
+    }
     if (!g || g.kind === 'text') return;
     if (g.kind === 'move' || g.kind === 'handle') {
       const now = doc.layers.find((l) => l.id === g.original.id)!;
@@ -503,6 +643,7 @@
   // ── keyboard ───────────────────────────────────────────────────────────────
 
   function onKey(e: KeyboardEvent) {
+    if (retexting) return; // its box handles its own keys
     if (editing) {
       if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
         e.preventDefault();
@@ -666,6 +807,7 @@
           ondblclick={(e) => {
             const hit = hitTest(doc.layers, toImage(e), 4 * px);
             if (hit?.type === 'text') startEditing(hit);
+            if (hit?.type === 'retext') startRetext(hit);
           }}
           role="img"
           aria-label="Capture"
@@ -680,6 +822,10 @@
           {#each textBoxes as b, i (i)}
             <rect class="text-sel" x={b.x - 2 * px} y={b.y - 2 * px} width={b.width + 4 * px} height={b.height + 4 * px} rx={2 * px} />
           {/each}
+          {#if tool === 'retext' && hoverWord >= 0 && !textSel && !retexting}
+            {@const w = words[hoverWord]!}
+            <rect class="retext-hover" x={w.x0 - 3 * px} y={w.y0 - 3 * px} width={w.x1 - w.x0 + 6 * px} height={w.y1 - w.y0 + 6 * px} rx={3 * px} stroke-width={1.5 * px} />
+          {/if}
           {#if selected && !editing}
             {@const b = bounds(selected)}
             <rect class="sel" x={b.x - 4 * px} y={b.y - 4 * px} width={b.width + 8 * px} height={b.height + 8 * px} stroke-width={1.5 * px} stroke-dasharray="{4 * px} {3 * px}" />
@@ -710,6 +856,23 @@
             rows={Math.max(1, editing.text.split('\n').length)}
             placeholder="Type…"
           ></textarea>
+        {/if}
+        {#if retexting}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="retext-edit"
+            style={retextStyle(retexting)}
+            bind:value={retexting.text}
+            autofocus
+            spellcheck="false"
+            aria-label="New text"
+            onkeydown={(e) => {
+              e.stopPropagation();
+              if (e.key === 'Enter') commitRetext(true);
+              if (e.key === 'Escape') commitRetext(false);
+            }}
+            onblur={() => commitRetext(true)}
+          />
         {/if}
       </div>
       </div>
@@ -753,6 +916,18 @@
         <p class="muted small">Hides text as <span class="mono">****</span> in the area's own colors. Prism uses this when it hides secrets for you.</p>
       {:else if styleFor === 'spotlight'}
         <p class="muted small">Drag over what matters. Everything outside your spotlights is dimmed.</p>
+      {:else if styleFor === 'retext'}
+        {#if selected?.type === 'retext'}
+          <div class="sizes" role="radiogroup" aria-label="Weight">
+            {#each [[400, 'Regular'], [600, 'Semibold'], [700, 'Bold']] as [w, label] (w)}
+              <button class:on={selected.weight === w} onclick={() => setRetextWeight(w as number)} role="radio" aria-checked={selected.weight === w}>{label}</button>
+            {/each}
+          </div>
+          <p class="muted small hint">Double-click it to change the words again.</p>
+        {:else}
+          <p class="muted small">Click a word to change it, or drag across a few words on one line. <kbd>↵</kbd> applies, <kbd>Esc</kbd> cancels.</p>
+          <p class="muted small hint">Same size, weight and colours as the original, in the system font.</p>
+        {/if}
       {:else if styleFor === 'highlight'}
         <div class="swatches" role="radiogroup" aria-label="Marker color">
           {#each MARKERS as c (c)}
@@ -1113,8 +1288,23 @@
   svg.tool-select {
     cursor: default;
   }
-  svg.tool-select.over-text {
+  svg.tool-select.over-text,
+  svg.tool-retext {
     cursor: text;
+  }
+  .canvas :global(.retext-hover) {
+    fill: none;
+    stroke: var(--signal);
+  }
+  .retext-edit {
+    position: absolute;
+    margin: 0;
+    padding: 2px 3px;
+    border: 0;
+    outline: 2px solid var(--signal);
+    outline-offset: 1px;
+    border-radius: 3px;
+    box-sizing: content-box;
   }
   .canvas :global(.ghost) {
     fill: color-mix(in srgb, var(--signal) 8%, transparent);

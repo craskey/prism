@@ -20,7 +20,16 @@ export type Layer =
   // Naming: the Redact tool makes 'mask' layers (****); the Mask tool makes 'paint' layers (solid).
   // 'mask' predates the Mask tool and is kept so saved captures still load.
   | (Base & { type: 'mask'; box: Box; bg: string; fg: string })
-  | (Base & { type: 'paint'; box: Box });
+  | (Base & { type: 'paint'; box: Box })
+  // Edit text: the words in `orig` covered with their own background (`box` = orig ∪ the new text),
+  // the new text drawn at the same size, weight and colour (`color`) on the same baseline.
+  // `tail`: the rest of the line, redrawn right after the new text (at its original spacing) when the
+  // new text is shorter or longer, so the line closes up instead of leaving a gap or overlapping.
+  | (Base & { type: 'retext'; box: Box; orig: Box; text: string; x: number; baseline: number; size: number; weight: number; bg: string; tail?: RetextTail });
+
+export type RetextTail = { text: string; orig: Box; gap: number; x?: number };
+
+export const RETEXT_FONT = "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
 
 // A share-ready frame around the export: padding, background, rounded corners, soft shadow.
 export type Frame = 'soft' | 'dark' | 'spectrum';
@@ -82,7 +91,7 @@ const halo = (color: string) => (['#ECECF1', '#FFB020', '#3DF5B0'].includes(colo
 // Paint order: content-like layers first (blurs and markers belong to the picture), then the
 // spotlight dimming over all of that, then ink (arrows, boxes, text, steps, pen) on top, so an arrow
 // can point from the dark into the light.
-const CONTENT = new Set(['blur', 'mask', 'paint', 'highlight']);
+const CONTENT = new Set(['blur', 'mask', 'paint', 'retext', 'highlight']);
 
 export function layersSvg(layers: Layer[], size: { width: number; height: number }): string {
   const steps = stepNumbers(layers);
@@ -108,6 +117,10 @@ function one(l: Layer, steps: Map<string, number>): string {
       return maskSvg(l.id, l.box, l);
     case 'paint':
       return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${Math.min(l.box.width, l.box.height) * 0.08}" fill="${l.color}"/>`;
+    case 'retext': {
+      const t = (s: string, x: number) => `<text x="${x}" y="${l.baseline}" fill="${l.color}" font-family="${RETEXT_FONT}" font-size="${l.size}" font-weight="${l.weight}" xml:space="preserve">${esc(s)}</text>`;
+      return `<g data-id="${l.id}"><rect x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" fill="${l.bg}"/>${t(l.text, l.x)}${l.tail?.x !== undefined ? t(l.tail.text, l.tail.x) : ''}</g>`;
+    }
     case 'highlight':
       return `<rect data-id="${l.id}" x="${l.box.x}" y="${l.box.y}" width="${l.box.width}" height="${l.box.height}" rx="${l.box.height * 0.12}" fill="${l.color}" fill-opacity="0.5" style="mix-blend-mode:multiply"/>`;
     case 'arrow':
@@ -141,6 +154,7 @@ export function bounds(l: Layer): Box {
     case 'blur':
     case 'mask':
     case 'paint':
+    case 'retext':
     case 'highlight':
     case 'spotlight':
       return l.box;
@@ -214,8 +228,78 @@ export function moved(l: Layer, dx: number, dy: number): Layer {
       return { ...l, at: m(l.at) };
     case 'pen':
       return { ...l, points: l.points.map(m) };
+    case 'retext': {
+      const mb = (b: Box) => ({ ...b, x: b.x + dx, y: b.y + dy });
+      const tail = l.tail && { ...l.tail, orig: mb(l.tail.orig), ...(l.tail.x !== undefined && { x: l.tail.x + dx }) };
+      return { ...l, box: mb(l.box), orig: mb(l.orig), x: l.x + dx, baseline: l.baseline + dy, ...(tail && { tail }) };
+    }
   }
 }
+
+// ── edit text: fit new words to the old ones ─────────────────────────────────
+
+type Measure = (text: string, weight: number, size: number) => { width: number; ascent: number; descent: number };
+
+const WEIGHTS = [400, 600, 700];
+
+// Size, weight and baseline for the original words set in the system font, so they'd cover exactly
+// their box in the image. Each weight gives two size estimates: from the words' height and from
+// their width. The weight where the two agree best is the one on screen. Width sets the size when
+// there are a few letters (word boxes carry a pixel of padding, which matters more in height);
+// a single short word goes by height.
+// The whole line is a steadier ruler than a word or two (OCR boxes are a few pixels off either way),
+// so when the line's style agrees with the picked words' height, its size wins.
+export function fitTextOnLine(orig: Box, original: string, line: { box: Box; text: string } | null, measure: Measure) {
+  const own = fitText(orig, original, measure);
+  if (!line || line.text === original) return own;
+  const whole = fitText(line.box, line.text, measure);
+  const agree = whole.weight === own.weight && Math.abs(whole.size - own.size) / own.size < 0.12;
+  if (!agree) return own;
+  const m = measure(original, whole.weight, whole.size);
+  return { size: whole.size, weight: whole.weight, baseline: orig.y + orig.height - m.descent };
+}
+
+export function fitText(orig: Box, original: string, measure: Measure) {
+  let best = { weight: 400, size: orig.height, baseline: orig.y + orig.height, err: Infinity };
+  for (const weight of WEIGHTS) {
+    const m = measure(original, weight, 100);
+    const ink = m.ascent + m.descent || 100;
+    const byHeight = (orig.height / ink) * 100;
+    const byWidth = m.width ? (orig.width / m.width) * 100 : byHeight;
+    const err = Math.abs(byWidth - byHeight) / byHeight;
+    const size = original.length >= 4 ? byWidth : byHeight;
+    // Baseline: the bottom of the words' box minus how far these letters reach below it.
+    if (err < best.err) best = { weight, size, baseline: orig.y + orig.height - (m.descent * size) / 100, err };
+  }
+  return { size: best.size, weight: best.weight, baseline: best.baseline };
+}
+
+// Lays out an edit: whether the rest of the line moves (only when the length really changed), where
+// it goes, and the cover: the old words (and the old tail, if it moves) with a little margin for
+// anti-aliasing, grown to fit the new text where it's longer or taller.
+export function layoutRetext(
+  l: { orig: Box; text: string; x: number; baseline: number; size: number; weight: number; tail?: RetextTail },
+  measure: Measure,
+): { box: Box; tail?: RetextTail } {
+  const m = measure(l.text, l.weight, l.size);
+  const reflow = !!l.tail && Math.abs(m.width - l.orig.width) > l.size * 0.15;
+  const tail = l.tail && { text: l.tail.text, orig: l.tail.orig, gap: l.tail.gap, ...(reflow && { x: l.x + m.width + l.tail.gap }) };
+  const tm = tail?.x !== undefined ? measure(tail.text, l.weight, l.size) : null;
+  const covered = tm ? union(l.orig, tail!.orig) : l.orig;
+  const right = tm ? tail!.x! + tm.width : l.x + m.width;
+  const pad = Math.max(2, l.orig.height * 0.18);
+  const x0 = Math.min(covered.x, l.x) - pad;
+  const x1 = Math.max(covered.x + covered.width, right) + pad;
+  const y0 = Math.min(covered.y, l.baseline - Math.max(m.ascent, tm?.ascent ?? 0)) - pad;
+  const y1 = Math.max(covered.y + covered.height, l.baseline + Math.max(m.descent, tm?.descent ?? 0)) + pad;
+  return { box: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 }, ...(tail && { tail }) };
+}
+
+const union = (a: Box, b: Box): Box => {
+  const x = Math.min(a.x, b.x);
+  const y = Math.min(a.y, b.y);
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+};
 
 // Flatten original + layers (+ crop) into a PNG.
 // `withFrame: false` gives the picture alone (used where coordinates must line up, e.g. Live Text).
