@@ -1,0 +1,107 @@
+// Recording (SPEC §8.1): record a tab, pause, stop → video page; trim; save; a frame becomes a
+// screenshot; the Library lists it under Videos.
+
+import { PARENT, expect, test } from './fixtures';
+
+declare const chrome: any;
+const LONG = `${PARENT}/long.html`;
+
+test('record a tab: pause, stop, trim, save, frame → screenshot, and it lists under Videos', async ({ page, prism, context }) => {
+  await page.goto(LONG);
+  const t0 = Date.now();
+  // Start as the shortcut would; skip the 3-2-1 with Enter.
+  const started = prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    return (globalThis as any).__prismTest.startRecording(tab);
+  }, LONG);
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Enter');
+  expect(await started).toEqual({ ok: true });
+  const log = await prism.waitForLog('record', t0);
+  expect(log.ok).toBe(true);
+
+  // Something moves on the page while recording; the badge counts.
+  await page.mouse.wheel(0, 600);
+  await page.waitForTimeout(2300);
+  const badge = await prism.sw.evaluate(() => chrome.action.getBadgeText({}));
+  expect(badge).toMatch(/^0:0[12]$/);
+
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.pauseRecording(true));
+  expect(await prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('❚❚');
+  await page.waitForTimeout(1500); // paused time isn't recorded
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.pauseRecording(false));
+  await page.waitForTimeout(1200);
+
+  const opened = context.waitForEvent('page');
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopRecording(true));
+  const vp = await opened;
+  expect(vp.url()).toContain('/video.html#');
+  expect(await prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
+
+  // The video plays and is about as long as what was recorded (pause excluded).
+  const v = vp.locator('video');
+  await expect.poll(() => v.evaluate((el: HTMLVideoElement) => el.readyState)).toBeGreaterThanOrEqual(2);
+  const dur = await v.evaluate((el: HTMLVideoElement) => (Number.isFinite(el.duration) ? el.duration : -1));
+  expect(dur === -1 || (dur > 2 && dur < 5.5)).toBe(true);
+  const name = (await vp.locator('button.name').textContent())!.trim(); // named after the page
+  expect(name.toLowerCase()).toContain('long page');
+
+  // Trim: playhead to 1 s, press I.
+  await v.evaluate((el: HTMLVideoElement) => (el.currentTime = 1));
+  await vp.waitForTimeout(200);
+  await vp.keyboard.press('i');
+  await expect(vp.getByText(/Keeping 0:01–/)).toBeVisible();
+
+  // Save → a trimmed MP4 (caught at the download).
+  await vp.evaluate(() => {
+    (globalThis as any).chrome.downloads.download = async (o: { url: string; filename: string }) => {
+      const blob = await (await fetch(o.url)).blob();
+      const head = new Uint8Array(await blob.slice(4, 8).arrayBuffer());
+      (globalThis as any).__saved = { filename: o.filename, type: blob.type, size: blob.size, ftyp: String.fromCharCode(...head) };
+      return 1;
+    };
+  });
+  await vp.keyboard.press('Meta+s');
+  await expect(vp.getByRole('status')).toContainText(`Saved “${name}.mp4”`, { timeout: 20_000 });
+  const saved = await vp.evaluate(() => (globalThis as any).__saved);
+  expect(saved.filename).toBe(`${name}.mp4`);
+  expect(saved.ftyp).toBe('ftyp'); // a real MP4
+  expect(saved.size).toBeGreaterThan(1000);
+
+  // G: the kept part as a GIF.
+  await vp.keyboard.press('g');
+  await expect(vp.getByRole('status')).toContainText(`Saved “${name}.gif”`, { timeout: 20_000 });
+  expect((await vp.evaluate(() => (globalThis as any).__saved)).type).toBe('image/gif');
+
+  // F: the frame on screen becomes a screenshot.
+  await vp.keyboard.press('f');
+  await expect(vp.getByRole('status')).toContainText('saved as a screenshot');
+
+  // The Library: one video under Videos, the frame under Screenshots.
+  const lib = await context.newPage();
+  await lib.goto(`chrome-extension://${new URL(prism.sw.url()).host}/library.html`);
+  await lib.getByRole('radio', { name: 'Videos' }).click();
+  await expect(lib.getByRole('option')).toHaveCount(1);
+  await expect(lib.getByRole('option').first()).toContainText(/Video · 0:0\d/);
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Meta+c');
+  await expect(lib.getByRole('status')).toContainText('Videos can’t be copied');
+  await lib.getByRole('radio', { name: 'Screenshots' }).click();
+  await expect(lib.getByRole('option')).toHaveCount(1);
+  await expect(lib.getByRole('option').first()).toContainText(/at 0:01/);
+});
+
+test('discard throws the recording away', async ({ page, prism }) => {
+  await page.goto(LONG);
+  const started = prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    return (globalThis as any).__prismTest.startRecording(tab);
+  }, LONG);
+  await page.waitForTimeout(300);
+  await page.keyboard.press('Enter');
+  expect(await started).toEqual({ ok: true });
+  await page.waitForTimeout(1500);
+  const id = await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopRecording(false));
+  expect(id).toBeNull();
+  expect(await prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
+});

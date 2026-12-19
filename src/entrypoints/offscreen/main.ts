@@ -8,6 +8,7 @@ import { saveBlob } from '@/lib/store';
 import { getCapture, setOcr } from '@/lib/captures';
 import { allText, linesFromBlocks } from '@/lib/livetext';
 import { createWorker, OEM, type Worker } from 'tesseract.js';
+import * as recorder from './recorder';
 
 // Tab capture emits a frame only when the page changes. On a still page the only change is our scroll,
 // so any frame after it shows the scrolled page; on an animated page the newest frame does too, because
@@ -80,6 +81,14 @@ async function handle(msg: ToOffscreen) {
       latest = undefined;
       stitcher = undefined;
       return true;
+    case 'rec-start':
+      return recorder.start(msg.streamId, msg.width, msg.height, msg.meta);
+    case 'rec-pause':
+      return recorder.pause(msg.on);
+    case 'rec-stop':
+      return { id: await recorder.stop(msg.keep) };
+    case 'rec-state':
+      return recorder.state();
     case 'ocr':
       for (const id of msg.ids) if (!queue.includes(id)) queue.push(id);
       void drain();

@@ -40,6 +40,10 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+F' },
         description: 'Start or stop a flow',
       },
+      'toggle-record': {
+        suggested_key: { default: 'Alt+Shift+V' },
+        description: 'Start or stop recording this tab',
+      },
       // No default key: Chrome allows 4 suggested shortcuts; assign one in chrome://extensions/shortcuts.
       'open-library': { description: 'Open Library' },
     },

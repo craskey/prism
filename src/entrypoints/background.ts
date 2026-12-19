@@ -18,11 +18,14 @@ export default defineBackground(() => {
     if (!tab?.id) return;
     if (command === 'open-overlay' || command === 'repeat-capture') void captureOrStep(tab, command);
     if (command === 'toggle-flow') void toggleFlow(tab);
+    if (command === 'toggle-record') void toggleRecording(tab);
   });
   // A flow belongs to its tab; closing the tab ends it.
   browser.tabs.onRemoved.addListener(async (tabId) => {
     if ((await flowSession())?.tabId === tabId) await stopFlow();
   });
+  // A recording outlives a sleeping worker; put its badge back if the worker restarted mid-recording.
+  void recSession().then((s) => s && badge(s));
 
   // The Library has no default shortcut (Chrome allows 4; SPEC §15.2), so it lives on the icon's menu.
   browser.runtime.onInstalled.addListener(() => {
@@ -36,7 +39,7 @@ export default defineBackground(() => {
 
   // Automated test build only: lets the harness do what the shortcut would (no human to press it).
   if (import.meta.env.MODE === 'test') {
-    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep } });
+    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep, startRecording, stopRecording, pauseRecording } });
   }
 
   browser.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -178,6 +181,120 @@ async function appendStep(s: FlowSession, captureId: string, meta: CaptureMeta):
   return n;
 }
 
+// ── recording (SPEC §8.1) ────────────────────────────────────────────────────
+// The offscreen document records; the toolbar icon is the control surface (badge timer, menu with
+// Pause / Stop / Discard), because anything Prism drew on the page would end up in the video.
+
+type RecSession = { tabId: number; elapsed: number; paused: boolean; startedAt: number };
+const REC_KEY = 'recSession';
+const REC_WARN_S = 270; // 4:30: the badge turns amber
+const recSession = async () => ((await browser.storage.session.get(REC_KEY))[REC_KEY] as RecSession | undefined) ?? null;
+const setRecSession = (s: RecSession | null) => (s ? browser.storage.session.set({ [REC_KEY]: s }) : browser.storage.session.remove(REC_KEY));
+const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+async function badge(s: RecSession | null) {
+  if (!s) return browser.action.setBadgeText({ text: '' });
+  await browser.action.setBadgeBackgroundColor({ color: s.paused ? '#8B8B97' : s.elapsed >= REC_WARN_S ? '#F5A524' : '#E5484D' });
+  await browser.action.setBadgeTextColor?.({ color: '#FFFFFF' });
+  await browser.action.setBadgeText({ text: s.paused ? '❚❚' : clock(s.elapsed) });
+}
+
+async function toggleRecording(tab: Browser.tabs.Tab) {
+  if (await recSession()) return stopRecording(true);
+  return startRecording(tab);
+}
+
+async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; error?: string }> {
+  if (await recSession()) return { ok: true };
+  try {
+    // Chrome hands out tab streams only after a click or shortcut on Prism. Automated tests can't
+    // give one, so the test build records a synthetic stream instead (everything after the source is real).
+    const streamId = await browser.tabCapture.getMediaStreamId({ targetTabId: tab.id! }).catch((e) => {
+      if (import.meta.env.MODE === 'test') return 'test';
+      throw e;
+    });
+    await ensureOffscreen();
+    await countdown(tab.id!);
+    // The tab's size, and its main heading as the default name (as screenshots get theirs).
+    const [size] = await browser.scripting.executeScript({
+      target: { tabId: tab.id! },
+      func: () => [innerWidth * devicePixelRatio, innerHeight * devicePixelRatio, (document.querySelector('h1')?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 80), innerWidth, innerHeight, devicePixelRatio] as const,
+    });
+    const [w, h, heading, vw, vh, dpr] = size!.result as [number, number, string, number, number, number];
+    const uad = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData;
+    const r = (await browser.runtime.sendMessage({
+      to: 'offscreen',
+      type: 'rec-start',
+      streamId,
+      width: w,
+      height: h,
+      meta: { url: tab.url ?? '', pageTitle: tab.title ?? '', ...(heading && { heading }), env: { browser: navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/)?.[0]?.replace('Edg', 'Edge') ?? '', os: uad?.platform ?? '', viewport: [vw, vh], dpr } },
+    } satisfies ToOffscreen)) as { error?: string };
+    if (r?.error) throw new Error(r.error);
+    const s = { tabId: tab.id!, elapsed: 0, paused: false, startedAt: Date.now() };
+    await setRecSession(s);
+    await badge(s);
+    await log({ spike: 'record', ok: true, detail: `recording started · ${(r as { mime?: string }).mime ?? ''}`, url: tab.url });
+    return { ok: true };
+  } catch (e) {
+    await log({ spike: 'record', ok: false, detail: `Recording failed: ${String(e)}`, url: tab.url });
+    return { ok: false, error: String(e) };
+  }
+}
+
+// 3-2-1 on the page, gone before the first frame is recorded. Enter or Esc skip it.
+async function countdown(tabId: number) {
+  await browser.scripting
+    .executeScript({
+      target: { tabId },
+      func: () =>
+        new Promise<void>((done) => {
+          const host = document.createElement('prism-countdown');
+          const root = host.attachShadow({ mode: 'closed' });
+          root.innerHTML = `<style>:host{all:initial}div{position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(14,14,18,.35);font:700 96px/1 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;color:#fff;text-shadow:0 4px 24px rgba(0,0,0,.4)}</style><div>3</div>`;
+          document.documentElement.append(host);
+          const el = root.querySelector('div')!;
+          let n = 3;
+          const finish = () => {
+            clearInterval(t);
+            removeEventListener('keydown', key, true);
+            host.remove();
+            // Two frames so the countdown is off screen before recording starts.
+            requestAnimationFrame(() => requestAnimationFrame(() => done()));
+          };
+          const key = (e: KeyboardEvent) => (e.key === 'Enter' || e.key === 'Escape') && (e.preventDefault(), finish());
+          addEventListener('keydown', key, true);
+          const t = setInterval(() => (--n ? (el.textContent = String(n)) : finish()), 1000);
+        }),
+    })
+    .catch(() => {}); // pages Prism can't script still record, just without a countdown
+}
+
+async function pauseRecording(on: boolean) {
+  const s = await recSession();
+  if (!s) return;
+  await browser.runtime.sendMessage({ to: 'offscreen', type: 'rec-pause', on } satisfies ToOffscreen);
+  const next = { ...s, paused: on };
+  await setRecSession(next);
+  await badge(next);
+}
+
+let stopping: Promise<string | null> | null = null;
+function stopRecording(keep: boolean) {
+  return (stopping ??= (async () => {
+    try {
+      if (!(await recSession())) return null;
+      const r = (await browser.runtime.sendMessage({ to: 'offscreen', type: 'rec-stop', keep } satisfies ToOffscreen)) as { id: string | null };
+      await setRecSession(null);
+      await badge(null);
+      if (r?.id) await browser.tabs.create({ url: browser.runtime.getURL(`/video.html#${r.id}`) });
+      return r?.id ?? null;
+    } finally {
+      stopping = null;
+    }
+  })());
+}
+
 async function indexCaptures(ids?: string[]) {
   const todo = ids ?? (await listCaptures()).filter((c) => !c.ocrLines && !c.deletedAt).map((c) => c.id);
   if (!todo.length) return;
@@ -248,8 +365,11 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return probeFrames(tab.id!);
     case 'log':
       return log(msg.entry);
-    case 'open-capture':
-      return browser.tabs.create({ url: browser.runtime.getURL(`/editor.html#${msg.id}`) });
+    case 'open-capture': {
+      // A recording opens in the video page, everything else in the editor.
+      const page = (await getCapture(msg.id))?.kind === 'video' ? 'video' : 'editor';
+      return browser.tabs.create({ url: browser.runtime.getURL(`/${page}.html#${msg.id}`) });
+    }
     case 'trash':
       return trashCapture(msg.id);
     case 'index':
@@ -268,6 +388,26 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     }
     case 'flow-stop':
       return stopFlow();
+    case 'rec-start': {
+      const [active] = await browser.tabs.query({ active: true, currentWindow: true });
+      return active ? startRecording(active) : { ok: false };
+    }
+    case 'rec-pause':
+      return pauseRecording(msg.on);
+    case 'rec-stop':
+      return stopRecording(msg.keep);
+    case 'rec-status':
+      return recSession();
+    case 'rec-tick': {
+      const s = await recSession();
+      if (!s) return;
+      const next = { ...s, elapsed: msg.elapsed };
+      await setRecSession(next);
+      return badge(next);
+    }
+    case 'rec-limit':
+    case 'rec-ended':
+      return stopRecording(true);
     case 'flow-step': {
       // From the pill (its tab) or the toolbar menu (no tab: the flow's own tab).
       const s = await flowSession();

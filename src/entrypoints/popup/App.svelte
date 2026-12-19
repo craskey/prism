@@ -13,6 +13,24 @@
   let shortcut = $state(''); // the capture shortcut as you've set it, in Chrome's own notation
   let flowKey = $state('');
   let flow = $state<{ active: boolean; name?: string; steps?: number; allowed?: boolean }>({ active: false });
+  let recKey = $state('');
+  // While recording, the menu is the control panel: the page itself must stay clean for the video.
+  let rec = $state<{ elapsed: number; paused: boolean } | null>(null);
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+  async function startRecording() {
+    if (blocked) return;
+    window.close(); // out of the picture before the countdown
+    await browser.runtime.sendMessage({ to: 'bg', type: 'rec-start' });
+  }
+  async function pauseRecording() {
+    await browser.runtime.sendMessage({ to: 'bg', type: 'rec-pause', on: !rec!.paused });
+    rec = { ...rec!, paused: !rec!.paused };
+  }
+  async function stopRecording(keep: boolean) {
+    await browser.runtime.sendMessage({ to: 'bg', type: 'rec-stop', keep });
+    window.close();
+  }
 
   // A flow follows you across pages and sites, which needs access to websites. Chrome only lets
   // that be granted from a click like this one, so the menu asks once.
@@ -52,6 +70,13 @@
   function onKey(e: KeyboardEvent) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
+    if (rec) {
+      if (k === 'enter' || k === 's') void stopRecording(true);
+      else if (k === 'p' || k === ' ') void pauseRecording();
+      else return;
+      return void e.preventDefault();
+    }
+    if (k === 'r') return void (e.preventDefault(), startRecording());
     if (flow.active && (k === 'enter' || k === 's')) void addStep();
     else if (k === 'enter' || k === 's') void capture('area');
     else if (k === 'v') void capture('visible');
@@ -65,12 +90,15 @@
     const commands = await browser.commands.getAll();
     shortcut = commands.find((c) => c.name === 'open-overlay')?.shortcut ?? '';
     flowKey = commands.find((c) => c.name === 'toggle-flow')?.shortcut ?? '';
+    recKey = commands.find((c) => c.name === 'toggle-record')?.shortcut ?? '';
+    rec = await browser.runtime.sendMessage({ to: 'bg', type: 'rec-status' });
+    if (rec) setInterval(async () => (rec = await browser.runtime.sendMessage({ to: 'bg', type: 'rec-status' })), 1000);
     flow = await browser.runtime.sendMessage({ to: 'bg', type: 'flow-status' });
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     blocked = !tab?.url || !/^(https?|file):/.test(tab.url);
     // Screenshots only; flow steps belong to their flow.
     const inFlow = new Set((await listFlows()).filter((f) => !f.deletedAt).flatMap((f) => f.steps.map((s) => s.captureId)));
-    recent = (await listCaptures()).filter((c) => !c.deletedAt && !inFlow.has(c.id)).slice(0, RECENT);
+    recent = (await listCaptures()).filter((c) => !c.deletedAt && !inFlow.has(c.id) && c.kind !== 'video').slice(0, RECENT);
     thumbs = Object.fromEntries(recent.map((c) => [c.id, URL.createObjectURL(c.thumb ?? c.blob)]));
   });
 </script>
@@ -80,7 +108,31 @@
 <main>
   <header><img src="/icon/32.png" alt="" width="18" height="18" /> Prism</header>
 
-  {#if flow.active}
+  {#if rec}
+  <nav aria-label="Recording">
+    <div class="recording">
+      <i class:paused={rec.paused}></i>
+      <span><strong>{rec.paused ? 'Paused' : 'Recording'}</strong> <span class="muted">· {clock(rec.elapsed)} of 5:00</span></span>
+    </div>
+    <button onclick={() => stopRecording(true)}>
+      <svg viewBox="0 0 16 16"><rect x="4" y="4" width="8" height="8" rx="1.5" /></svg>
+      Stop and open{#if recKey}<kbd>{recKey}</kbd>{/if}
+    </button>
+    <button onclick={pauseRecording}>
+      {#if rec.paused}
+        <svg viewBox="0 0 16 16"><path d="M5 3.5v9l7.5-4.5z" /></svg>
+        Resume<kbd>P</kbd>
+      {:else}
+        <svg viewBox="0 0 16 16"><path d="M5.5 3.5v9M10.5 3.5v9" /></svg>
+        Pause<kbd>P</kbd>
+      {/if}
+    </button>
+    <button onclick={() => stopRecording(false)}>
+      <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" /></svg>
+      Discard
+    </button>
+  </nav>
+  {:else if flow.active}
   <nav aria-label="Flow">
     <div class="recording">
       <i></i>
@@ -105,6 +157,10 @@
     <button onclick={() => capture('full')} disabled={blocked}>
       <svg viewBox="0 0 16 16"><rect x="3" y="1.5" width="10" height="13" rx="1.5" /><path d="M8 5v5M5.8 8 8 10.2 10.2 8" /></svg>
       Full page<kbd>F</kbd>
+    </button>
+    <button onclick={startRecording} disabled={blocked} title="Record this tab, up to 5 minutes">
+      <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="2.5" class="dot" /></svg>
+      Record this tab{#if recKey}<kbd>{recKey}</kbd>{:else}<kbd>R</kbd>{/if}
     </button>
     {#if blocked}<p class="note">Chrome doesn't let extensions capture this page. Try a regular website.</p>{/if}
   </nav>
@@ -231,6 +287,14 @@
     to {
       opacity: 0.35;
     }
+  }
+  .recording i.paused {
+    animation: none;
+    background: var(--muted);
+  }
+  svg .dot {
+    fill: var(--rec);
+    stroke: none;
   }
   .recording > span {
     flex: 1;

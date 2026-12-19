@@ -23,6 +23,14 @@ export type PageMetrics = {
 // content script → background
 export type ToBackground =
   | { to: 'bg'; type: 'overlay-painted'; t0: number; warm: boolean }
+  // Recording (SPEC §8.1): from the menu, and progress from the offscreen recorder.
+  | { to: 'bg'; type: 'rec-start' }
+  | { to: 'bg'; type: 'rec-pause'; on: boolean }
+  | { to: 'bg'; type: 'rec-stop'; keep: boolean }
+  | { to: 'bg'; type: 'rec-status' }
+  | { to: 'bg'; type: 'rec-tick'; elapsed: number }
+  | { to: 'bg'; type: 'rec-limit' }
+  | { to: 'bg'; type: 'rec-ended' }
   | { to: 'bg'; type: 'save'; dataUrl: string; meta: CaptureMeta; sensitive: Sensitive[] }
   | { to: 'bg'; type: 'capture-visible' }
   | { to: 'bg'; type: 'full-page'; meta: CaptureMeta; target: ScrollTarget }
@@ -66,13 +74,17 @@ export type ToOffscreen =
   | { to: 'offscreen'; type: 'b-finish' }
   | { to: 'offscreen'; type: 'b-stop' } // abandon a run: release the stream (and Chrome's sharing indicator)
   | { to: 'offscreen'; type: 'ocr'; ids: string[] }
-  | { to: 'offscreen'; type: 'ocr-now'; id: string };
+  | { to: 'offscreen'; type: 'ocr-now'; id: string }
+  | { to: 'offscreen'; type: 'rec-start'; streamId: string; width: number; height: number; meta: Omit<CaptureMeta, 'kind' | 'scale'> }
+  | { to: 'offscreen'; type: 'rec-pause'; on: boolean }
+  | { to: 'offscreen'; type: 'rec-stop'; keep: boolean }
+  | { to: 'offscreen'; type: 'rec-state' };
 
 // Diagnostics log (timings, pass/fail), shown on the lab page and read by e2e tests.
 export type SpikeEntry = {
   id: string;
   at: number;
-  spike: 'latency' | 'clipboard' | 'full-page-A' | 'full-page-B' | 'element' | 'visible' | 'area';
+  spike: 'latency' | 'clipboard' | 'full-page-A' | 'full-page-B' | 'element' | 'visible' | 'area' | 'record';
   ok: boolean;
   ms?: number;
   detail: string;

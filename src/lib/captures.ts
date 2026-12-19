@@ -11,7 +11,7 @@ export type Env = {
   dpr: number;
 };
 
-export type CaptureKind = 'area' | 'element' | 'visible' | 'full-page' | 'scroll' | 'delayed' | 'repeat' | 'pasted';
+export type CaptureKind = 'area' | 'element' | 'visible' | 'full-page' | 'scroll' | 'delayed' | 'repeat' | 'pasted' | 'video';
 
 export type CaptureMeta = {
   kind: CaptureKind;
@@ -49,6 +49,8 @@ export type Capture = CaptureMeta & {
   edit?: Edit;
   // Set when the capture is a step of a flow.
   flowId?: string;
+  // A screen recording (SPEC §8): `blob` is the video, `thumb` its first frame, `trim` what Save keeps.
+  video?: { duration: number; mime: string; trim?: { start: number; end: number } };
   deletedAt?: number;
 };
 
@@ -112,6 +114,32 @@ export async function saveCapture(blob: Blob, meta: CaptureMeta, extra: { edit?:
   await run('readwrite', (s) => s.put(capture));
   return capture;
 }
+
+// A recording: no OCR (marked read), poster frame as its thumbnail.
+export async function saveVideo(blob: Blob, meta: Omit<CaptureMeta, 'kind' | 'scale'>, poster: Blob, duration: number, mime: string): Promise<Capture> {
+  const bmp = await createImageBitmap(poster);
+  const capture: Capture = {
+    ...meta,
+    kind: 'video',
+    scale: 1,
+    id: crypto.randomUUID(),
+    createdAt: Date.now(),
+    domain: safeHost(meta.url),
+    width: bmp.width,
+    height: bmp.height,
+    blob,
+    thumb: await makeThumb(poster),
+    ocrText: '',
+    ocrLines: [],
+    video: { duration, mime },
+  };
+  bmp.close();
+  await run('readwrite', (s) => s.put(capture));
+  return capture;
+}
+
+export const setVideoTrim = (id: string, trim: { start: number; end: number } | undefined) =>
+  update(id, (c) => ({ video: { ...c.video!, trim } }));
 
 async function update(id: string, patch: Partial<Capture> | ((c: Capture) => Partial<Capture>)) {
   const c = await getCapture(id);

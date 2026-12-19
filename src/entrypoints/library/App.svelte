@@ -24,8 +24,8 @@
 
   // Where (the rail: all sites, one site, Trash) and what (the tabs: all, screenshots, flows) combine.
   type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
-  type Show = 'all' | 'shots' | 'flows';
-  const SHOW: Record<Show, string> = { all: 'All', shots: 'Screenshots', flows: 'Flows' };
+  type Show = 'all' | 'shots' | 'flows' | 'videos';
+  const SHOW: Record<Show, string> = { all: 'All', shots: 'Screenshots', flows: 'Flows', videos: 'Videos' };
 
   let captures = $state<Capture[]>([]);
   let loaded = $state(false);
@@ -70,7 +70,8 @@
     });
   }
   let show = $state<Show>('all');
-  const ofKind = (list: Capture[]) => (show === 'all' ? list : list.filter((c) => (show === 'flows') === !!flowOf(c)));
+  const kindOf = (c: Capture): Show => (flowOf(c) ? 'flows' : c.kind === 'video' ? 'videos' : 'shots');
+  const ofKind = (list: Capture[]) => (show === 'all' ? list : list.filter((c) => kindOf(c) === show));
   const cards = $derived(fold(ofKind(live)));
   const trash = $derived(captures.filter((c) => c.deletedAt));
   const reading = $derived(live.filter((c) => !c.ocrLines).length);
@@ -221,7 +222,13 @@
     }
   }
 
+  // A video can't go on the clipboard (Chrome allows images and text only).
+  const NO_COPY = 'Videos can’t be copied. Open it to save or drag it.';
+  const isVideo = (c: Capture) => c.kind === 'video';
+  const ext = (c: Capture) => (c.video?.mime.includes('webm') ? 'webm' : 'mp4');
+
   async function copy(c: Capture) {
+    if (isVideo(c)) return flash(NO_COPY);
     try {
       await navigator.clipboard.write([new ClipboardItem({ 'image/png': rendered(c).then((b) => forClipboard(b, c.scale ?? c.env.dpr ?? 1)) })]);
       flash('Copied. Paste anywhere.');
@@ -230,7 +237,7 @@
     }
   }
 
-  const edit = (c: Capture) => window.open(browser.runtime.getURL(`/editor.html#${c.id}`), '_blank');
+  const edit = (c: Capture) => window.open(browser.runtime.getURL(isVideo(c) ? `/video.html#${c.id}` : `/editor.html#${c.id}`), '_blank');
 
   async function toTrash(c: Capture) {
     const i = ordered.indexOf(c);
@@ -271,6 +278,7 @@
   }
 
   async function openPreview(c: Capture) {
+    if (isVideo(c)) return void (c.deletedAt ? flash('Restore it to watch it.') : edit(c));
     previewId = c.id;
     selectedId = c.id;
     pvSel = null;
@@ -297,6 +305,7 @@
   }
 
   async function copyText(c: Capture) {
+    if (isVideo(c)) return flash('Videos have no text to copy.');
     // Never copy words that sit under a blur.
     const text = allText(hideBlurred(await ocrNow(c), c.edit?.layers));
     if (!text) return flash('No text found in this capture.');
@@ -376,8 +385,10 @@
   }
 
   async function save(c: Capture) {
-    await saveImage(await rendered(c), fileName(c));
-    flash(`Saved as “${fileName(c)}”.`);
+    // A video saves as recorded; trimming happens on its own page.
+    const name = isVideo(c) ? fileName(c).replace(/\.png$/, `.${ext(c)}`) : fileName(c);
+    await saveImage(isVideo(c) ? c.blob : await rendered(c), name);
+    flash(`Saved as “${name}”.`);
   }
 
   let saveFolder = $state('');
@@ -494,6 +505,7 @@
   function daysLeft(c: Capture) {
     return Math.max(0, TRASH_DAYS - Math.floor((Date.now() - (c.deletedAt ?? 0)) / 86400000));
   }
+  const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
   const KIND: Record<string, string> = { pasted: 'Pasted', scroll: 'Scrolling box', 'full-page': 'Full page', element: 'Element', area: 'Area', visible: 'Visible', delayed: 'Delayed', repeat: 'Area' };
   // Chrome's favicon cache for extensions (needs the "favicon" permission).
   const favicon = (url: string) => `${location.origin}/_favicon/?pageUrl=${encodeURIComponent(url)}&size=32`;
@@ -599,7 +611,7 @@
     <header>
       <label class="search">
         <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
-        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search screenshots and flows…" aria-label="Search screenshots and flows" />
+        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search screenshots, flows and videos…" aria-label="Search screenshots, flows and videos" />
         <kbd>/</kbd>
       </label>
       {#if view.kind !== 'trash'}
@@ -660,6 +672,9 @@
           <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Each <strong>+ Step</strong> adds the page as it is.</p>
         {:else if show === 'shots' && live.length}
           <p><strong>No screenshots here.</strong></p>
+        {:else if show === 'videos'}
+          <p><strong>No videos yet.</strong></p>
+          <p class="muted">Record a tab from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>V</kbd>. Up to 5 minutes.</p>
         {:else}
           <p><strong>No captures yet.</strong></p>
           <p class="muted">Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> on any page, or paste an image here (<kbd>⌘V</kbd>).</p>
@@ -708,14 +723,18 @@
             </div>
             {:else}
             <!-- Page-sized captures fill the card from the top; small ones (elements, areas) sit whole inside it. -->
-            <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed'].includes(c.kind)}>
+            <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed', 'video'].includes(c.kind)}>
               <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
-              <span class="kind">{KIND[c.kind] ?? c.kind}</span>
+              <span class="kind">{c.video ? `Video · ${clock(c.video.trim ? c.video.trim.end - c.video.trim.start : c.video.duration)}` : (KIND[c.kind] ?? c.kind)}</span>
+              {#if c.video}<span class="play-badge" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5.5 4v8l6.5-4z" /></svg></span>{/if}
               {#if c.edit?.layers.length || c.edit?.crop || c.edit?.frame}<span class="edited" title="Edited">Edited</span>{/if}
               <div class="hover">
                 {#if view.kind === 'trash'}
                   <button onclick={(e) => (e.stopPropagation(), restore(c))}>Restore</button>
                   <button onclick={(e) => (e.stopPropagation(), removeForever(c))}>{confirmDeleteId === c.id ? 'Confirm' : 'Delete'}</button>
+                {:else if c.video}
+                  <button onclick={(e) => (e.stopPropagation(), edit(c))}>Open</button>
+                  <button onclick={(e) => (e.stopPropagation(), save(c))} title="Save as recorded (⌘S)">Save</button>
                 {:else}
                   <button onclick={(e) => (e.stopPropagation(), copy(c))}>Copy</button>
                   <button onclick={(e) => (e.stopPropagation(), copyText(c))} title="Copy the text in this capture (⇧⌘C)">Text</button>
@@ -1267,6 +1286,25 @@
     height: 100%;
     object-fit: cover;
     object-position: center top;
+  }
+  .play-badge {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 44px;
+    height: 44px;
+    margin: -22px 0 0 -22px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: rgba(14, 14, 18, 0.55);
+    backdrop-filter: blur(4px);
+    pointer-events: none;
+  }
+  .play-badge svg {
+    width: 18px;
+    height: 18px;
+    fill: #fff;
   }
   .thumb.fit {
     background:
