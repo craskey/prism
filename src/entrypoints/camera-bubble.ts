@@ -19,6 +19,8 @@ export default defineUnlistedScript(() => {
 
 const CSS = /* css */ `
 :host { all: initial; }
+.bubble { opacity: 0; transform: scale(.92); transition: opacity 160ms, transform 160ms cubic-bezier(.2,.8,.2,1); }
+.bubble.live { opacity: 1; transform: none; }
 .bubble { position: fixed; z-index: 2147483645; border-radius: 50%; box-shadow: 0 8px 28px rgba(0,0,0,.35); cursor: grab; touch-action: none; }
 .bubble.drag { cursor: grabbing; }
 iframe { width: 100%; height: 100%; border: 0; border-radius: 50%; pointer-events: none; display: block; color-scheme: normal; }
@@ -85,10 +87,28 @@ async function mount() {
     remember();
   });
 
-  browser.runtime.onMessage.addListener((msg: { type: string }) => {
-    if (msg.type !== 'bubble-off') return;
+  const remove = () => {
     removeEventListener('resize', place);
+    removeEventListener('message', onFrame);
     host.remove();
     window.__prismBubble = false;
+  };
+
+  // Hidden until the camera picture is live; if it can't be, it never shows.
+  const frame = root.querySelector('iframe')!;
+  const onFrame = (e: MessageEvent) => {
+    if (e.source !== frame.contentWindow || !e.data?.prismBubble) return;
+    if (e.data.prismBubble === 'ready') {
+      bubble.classList.add('live');
+      void browser.runtime.sendMessage({ to: 'bg', type: 'bubble-ready', ok: true });
+    } else {
+      remove();
+      void browser.runtime.sendMessage({ to: 'bg', type: 'bubble-ready', ok: false, error: e.data.text });
+    }
+  };
+  addEventListener('message', onFrame);
+
+  browser.runtime.onMessage.addListener((msg: { type: string }) => {
+    if (msg.type === 'bubble-off') remove();
   });
 }

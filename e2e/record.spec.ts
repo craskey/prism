@@ -136,3 +136,23 @@ test('camera bubble and mic: bubble on the page (and after a page load), voice m
   await page.waitForTimeout(500);
   await expect(page.locator('prism-bubble')).toHaveCount(0); // no longer injected on new pages
 });
+
+test('camera can’t start (the site blocks it): nothing is recorded, the page says why', async ({ page, prism }) => {
+  await prism.sw.evaluate(async () => {
+    const { prefs = {} } = await chrome.storage.local.get('prefs');
+    await chrome.storage.local.set({ prefs: { ...prefs, recCamera: true, recMic: false } });
+  });
+  const url = `${LONG}?nocamera`;
+  await page.goto(url);
+  const r = await prism.sw.evaluate(async (u: string) => {
+    const [tab] = await chrome.tabs.query({ url: u });
+    return (globalThis as any).__prismTest.startRecording(tab);
+  }, url);
+  expect(r.ok).toBe(false);
+  expect(r.error).toContain('blocks the camera');
+  await expect(page.locator('prism-notice')).toHaveCount(1);
+  await expect(page.locator('prism-bubble')).toHaveCount(0);
+  await expect(page.locator('prism-countdown')).toHaveCount(0);
+  expect(await prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
+  expect(await prism.sw.evaluate(() => chrome.storage.session.get('recSession'))).toEqual({});
+});

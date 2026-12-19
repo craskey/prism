@@ -4,14 +4,19 @@
   const want = new URLSearchParams(location.search);
   const camera = want.get('camera') === '1';
   const mic = want.get('mic') === '1';
-  let state = $state<'idle' | 'done' | 'denied'>('idle');
+  const tab = Number(want.get('tab')) || 0; // set when a recording is waiting on this
+  let state = $state<'idle' | 'done' | 'denied' | 'restart'>('idle');
 
   async function allow() {
     try {
       const s = await navigator.mediaDevices.getUserMedia({ video: camera, audio: mic });
       s.getTracks().forEach((t) => t.stop());
       state = 'done';
-      setTimeout(() => window.close(), 1200);
+      if (!tab) return void setTimeout(() => window.close(), 1200);
+      // Back to the tab, and the recording you asked for starts there.
+      const r = (await browser.runtime.sendMessage({ to: 'bg', type: 'rec-start', tabId: tab })) as { ok: boolean };
+      if (r?.ok || (r as { needsPermission?: boolean })?.needsPermission) window.close();
+      else state = 'restart';
     } catch {
       state = 'denied';
     }
@@ -21,9 +26,12 @@
 
 <main>
   <img src="/icon/128.png" alt="" width="56" height="56" />
-  {#if state === 'done'}
+  {#if state === 'restart'}
+    <h1>Allowed.</h1>
+    <p class="muted">Go back to your tab and press Record again.</p>
+  {:else if state === 'done'}
     <h1>All set.</h1>
-    <p class="muted">Start your recording from the Prism menu.</p>
+    <p class="muted">{tab ? 'Starting your recording…' : 'Start your recording from the Prism menu.'}</p>
   {:else}
     <h1>Allow your {what} for recordings</h1>
     <p class="muted">

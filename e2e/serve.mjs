@@ -15,7 +15,9 @@ const handler = async (req, res) => {
     const body = await readFile(file);
     // Slow images a little so lazy-loading is real.
     if (file.endsWith('.svg')) await new Promise((r) => setTimeout(r, 150));
-    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
+    // ?nocamera: a site that forbids cameras in frames (Permissions-Policy), for the recording bubble.
+    const policy = req.url.includes('nocamera') ? { 'permissions-policy': 'camera=()' } : {};
+    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream', ...policy });
     res.end(body);
   } catch {
     res.writeHead(404).end('not found');

@@ -24,7 +24,8 @@ export type PageMetrics = {
 export type ToBackground =
   | { to: 'bg'; type: 'overlay-painted'; t0: number; warm: boolean }
   // Recording (SPEC §8.1): from the menu, and progress from the offscreen recorder.
-  | { to: 'bg'; type: 'rec-start' }
+  | { to: 'bg'; type: 'rec-start'; tabId?: number } // tabId: from the permission page, back to the tab it came from
+  | { to: 'bg'; type: 'bubble-ready'; ok: boolean; error?: string } // the camera picture is live (or can't be)
   | { to: 'bg'; type: 'rec-pause'; on: boolean }
   | { to: 'bg'; type: 'rec-stop'; keep: boolean }
   | { to: 'bg'; type: 'rec-status' }
@@ -78,7 +79,8 @@ export type ToOffscreen =
   | { to: 'offscreen'; type: 'rec-start'; streamId: string; width: number; height: number; mic: boolean; meta: Omit<CaptureMeta, 'kind' | 'scale'> }
   | { to: 'offscreen'; type: 'rec-pause'; on: boolean }
   | { to: 'offscreen'; type: 'rec-stop'; keep: boolean }
-  | { to: 'offscreen'; type: 'rec-state' };
+  | { to: 'offscreen'; type: 'rec-state' }
+  | { to: 'offscreen'; type: 'media-state' };
 
 // Diagnostics log (timings, pass/fail), shown on the lab page and read by e2e tests.
 export type SpikeEntry = {
