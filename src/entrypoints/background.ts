@@ -555,6 +555,8 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return openLibrary(sender.tab, msg.leave);
     case 'ask-media':
       return askMedia(msg.camera, msg.mic);
+    case 'open-diagnostics':
+      return openPage('/lab.html', sender.tab, { samePage: true });
     case 'ocr-now': {
       await ensureOffscreen();
       const r = (await browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr-now', id: msg.id } satisfies ToOffscreen)) as { lines: OcrLines };

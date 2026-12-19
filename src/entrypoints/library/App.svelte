@@ -598,6 +598,7 @@
             <small class="muted">Saving is optional; everything stays in your Library.</small>
           </div>
           <button class="link" onclick={() => browser.tabs.create({ url: 'chrome://extensions/shortcuts' })}>Change keyboard shortcuts ↗</button>
+          <button class="link" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-diagnostics' })} title="What Prism did: timings, failures, camera drops">Diagnostics ↗</button>
         </div>
       {/if}
       <button class:on={view.kind === 'trash'} onclick={() => setView({ kind: 'trash' })}>

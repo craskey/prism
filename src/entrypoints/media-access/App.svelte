@@ -40,6 +40,7 @@
       Chrome asks once; nothing leaves this computer.
     </p>
     <button onclick={allow}>Allow {what}</button>
+    <p class="hint">When Chrome asks, choose <strong>Allow while visiting the site</strong>. “Allow this time” stops working as soon as this page closes, and your camera would go dark mid-recording.</p>
     {#if state === 'denied'}
       <p class="warn">Chrome didn’t allow it. Click the camera icon in the address bar to change that, then try again.</p>
     {/if}
@@ -75,6 +76,12 @@
   button:focus-visible {
     outline: 2px solid var(--signal);
     outline-offset: 2px;
+  }
+  .hint {
+    margin-top: 16px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.5;
   }
   .warn {
     margin-top: 16px;
