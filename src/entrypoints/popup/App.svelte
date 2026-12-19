@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { displayTitle, listCaptures, type Capture } from '@/lib/captures';
   import { listFlows } from '@/lib/flows';
+  import { getPrefs, setPrefs } from '@/lib/prefs';
 
   // The toolbar menu. The keyboard shortcut still captures directly; this is for mouse users and
   // for getting back to recent captures and the Library.
@@ -17,6 +18,23 @@
   // While recording, the menu is the control panel: the page itself must stay clean for the video.
   let rec = $state<{ elapsed: number; paused: boolean } | null>(null);
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+  // Camera bubble and voice-over, remembered. Chrome asks for them once, on a Prism page.
+  let camera = $state(false);
+  let mic = $state(false);
+  const allowed = (name: 'camera' | 'microphone') =>
+    navigator.permissions.query({ name: name as PermissionName }).then((p) => p.state === 'granted', () => false);
+  async function toggleMedia(which: 'camera' | 'mic') {
+    if (which === 'camera') camera = !camera;
+    else mic = !mic;
+    await setPrefs({ recCamera: camera, recMic: mic });
+    const needCam = camera && !(await allowed('camera'));
+    const needMic = mic && !(await allowed('microphone'));
+    if (needCam || needMic) {
+      await browser.tabs.create({ url: browser.runtime.getURL(`/media-access.html?camera=${needCam ? 1 : 0}&mic=${needMic ? 1 : 0}`) });
+      window.close();
+    }
+  }
 
   async function startRecording() {
     if (blocked) return;
@@ -91,6 +109,7 @@
     shortcut = commands.find((c) => c.name === 'open-overlay')?.shortcut ?? '';
     flowKey = commands.find((c) => c.name === 'toggle-flow')?.shortcut ?? '';
     recKey = commands.find((c) => c.name === 'toggle-record')?.shortcut ?? '';
+    void getPrefs().then((p) => ((camera = p.recCamera), (mic = p.recMic)));
     rec = await browser.runtime.sendMessage({ to: 'bg', type: 'rec-status' });
     if (rec) setInterval(async () => (rec = await browser.runtime.sendMessage({ to: 'bg', type: 'rec-status' })), 1000);
     flow = await browser.runtime.sendMessage({ to: 'bg', type: 'flow-status' });
@@ -162,6 +181,16 @@
       <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" /><circle cx="8" cy="8" r="2.5" class="dot" /></svg>
       Record this tab{#if recKey}<kbd>{recKey}</kbd>{:else}<kbd>R</kbd>{/if}
     </button>
+    <div class="media" role="group" aria-label="Recording extras">
+      <button class:on={camera} onclick={() => toggleMedia('camera')} aria-pressed={camera} title="Your camera in a bubble on the page">
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="4.5" width="9" height="7" rx="1.5" /><path d="m10.5 7 4-2v6l-4-2" /></svg>
+        Camera
+      </button>
+      <button class:on={mic} onclick={() => toggleMedia('mic')} aria-pressed={mic} title="Your voice over the tab's sound">
+        <svg viewBox="0 0 16 16"><rect x="6" y="1.5" width="4" height="8" rx="2" /><path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.5" /></svg>
+        Mic
+      </button>
+    </div>
     {#if blocked}<p class="note">Chrome doesn't let extensions capture this page. Try a regular website.</p>{/if}
   </nav>
 
@@ -287,6 +316,31 @@
     to {
       opacity: 0.35;
     }
+  }
+  .media {
+    display: flex;
+    gap: 6px;
+    padding: 0 8px 4px 34px;
+  }
+  .media button {
+    height: 26px;
+    padding: 0 10px;
+    gap: 6px;
+    font-size: 12px;
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .media button svg {
+    width: 14px;
+    height: 14px;
+  }
+  .media button.on {
+    background: color-mix(in srgb, var(--signal) 18%, transparent);
+    color: var(--signal);
+  }
+  .media button.on svg {
+    color: var(--signal);
   }
   .recording i.paused {
     animation: none;

@@ -38,6 +38,9 @@ export const test = base.extend<{ context: BrowserContext; page: Page; prism: Pr
       args: [
         `--disable-extensions-except=${EXT}`,
         `--load-extension=${EXT}`,
+        // A fake camera and mic that never ask: for the recording bubble and voice-over.
+        '--use-fake-device-for-media-stream',
+        '--use-fake-ui-for-media-stream',
       ],
     });
     await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: PARENT });

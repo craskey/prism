@@ -17,6 +17,7 @@ type Meta = Omit<CaptureMeta, 'kind' | 'scale'>;
 let rec: {
   recorder: MediaRecorder;
   stream: MediaStream;
+  voice?: MediaStream;
   audio?: AudioContext;
   chunks: Blob[];
   poster?: Blob;
@@ -33,7 +34,7 @@ const MIMES = ['video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4', 'video/web
 
 const tell = (msg: object) => browser.runtime.sendMessage({ to: 'bg', ...msg }).catch(() => {});
 
-export async function start(streamId: string, width: number, height: number, meta: Meta) {
+export async function start(streamId: string, width: number, height: number, mic: boolean, meta: Meta) {
   if (rec) throw new Error('Already recording');
   const s = Math.min(1, LONG_SIDE / Math.max(width, height));
   const w = Math.round((width * s) / 2) * 2;
@@ -47,15 +48,25 @@ export async function start(streamId: string, width: number, height: number, met
           video: { mandatory: { ...tab, minWidth: w, maxWidth: w, minHeight: h, maxHeight: h, maxFrameRate: 30 } },
         } as MediaStreamConstraints);
 
-  // Capturing a tab's sound silences it for you; play it back so the page sounds normal.
-  let audio: AudioContext | undefined;
+  // One sound track for the video: the tab, plus your voice when the mic is on. Capturing a tab's
+  // sound silences it for you, so the tab (never the mic) is also played back to your speakers.
+  const audio = new AudioContext();
+  const mix = audio.createMediaStreamDestination();
   if (stream.getAudioTracks().length) {
-    audio = new AudioContext();
-    audio.createMediaStreamSource(stream).connect(audio.destination);
+    const tabSound = audio.createMediaStreamSource(stream);
+    tabSound.connect(mix);
+    tabSound.connect(audio.destination);
   }
+  let voice: MediaStream | undefined;
+  if (mic) {
+    // Allowed once on Prism's permission page; if it's gone, record without it rather than fail.
+    voice = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }).catch(() => undefined);
+    if (voice) audio.createMediaStreamSource(voice).connect(mix);
+  }
+  const recorded = new MediaStream([...stream.getVideoTracks(), ...mix.stream.getAudioTracks()]);
 
   const mime = MIMES.find((m) => MediaRecorder.isTypeSupported(m))!;
-  const recorder = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: BITRATE });
+  const recorder = new MediaRecorder(recorded, { mimeType: mime, videoBitsPerSecond: BITRATE });
   const chunks: Blob[] = [];
   recorder.ondataavailable = (e) => e.data.size && chunks.push(e.data);
 
@@ -65,6 +76,7 @@ export async function start(streamId: string, width: number, height: number, met
     const r = rec!;
     clearInterval(r.tick);
     r.stream.getTracks().forEach((t) => t.stop());
+    r.voice?.getTracks().forEach((t) => t.stop());
     void r.audio?.close();
     rec = null;
     if (!r.keep || !chunks.length || !r.poster) return resolve(null);
@@ -76,7 +88,7 @@ export async function start(streamId: string, width: number, height: number, met
   // The tab closed or Chrome's "Stop sharing" was pressed: keep what was recorded.
   stream.getVideoTracks()[0]!.addEventListener('ended', () => void tell({ type: 'rec-ended' }));
 
-  rec = { recorder, stream, audio, chunks, meta, mime, elapsed: 0, done, keep: true, tick: 0 as never };
+  rec = { recorder, stream, voice, audio, chunks, meta, mime, elapsed: 0, done, keep: true, tick: 0 as never };
   recorder.start(1000);
   // First frame as the poster.
   void new ImageCapture(stream.getVideoTracks()[0]!)
@@ -94,7 +106,7 @@ export async function start(streamId: string, width: number, height: number, met
     void tell({ type: 'rec-tick', elapsed: rec.elapsed });
     if (rec.elapsed >= LIMIT_S) void tell({ type: 'rec-limit' });
   }, 1000);
-  return { width: w, height: h, mime };
+  return { width: w, height: h, mime, mic: !!voice };
 }
 
 // Test build only (see the background): a moving picture and a tone, shaped like the tab.

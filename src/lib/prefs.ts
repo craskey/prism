@@ -13,10 +13,15 @@ export type Prefs = {
   saveAsk: boolean;
   libraryGroup: 'date' | 'site' | 'none';
   libraryOrder: 'newest' | 'oldest';
+  // Recording extras (SPEC §8.1): your face in a bubble, your voice over the tab's sound.
+  recCamera: boolean;
+  recMic: boolean;
+  // Where the camera bubble sits: size, and its distance from the bottom-right corner (CSS px).
+  bubble: { size: 's' | 'm' | 'l'; right: number; bottom: number };
 };
 
 const KEY = 'prefs';
-const DEFAULTS: Prefs = { copyAtScreenSize: true, editor: null, saveFolder: '', saveAsk: false, libraryGroup: 'date', libraryOrder: 'newest' };
+const DEFAULTS: Prefs = { copyAtScreenSize: true, editor: null, saveFolder: '', saveAsk: false, libraryGroup: 'date', libraryOrder: 'newest', recCamera: false, recMic: false, bubble: { size: 'm', right: 24, bottom: 24 } };
 
 // A subfolder name Chrome will accept: no traversal, no characters Windows or macOS reject.
 export const cleanFolder = (s: string) =>

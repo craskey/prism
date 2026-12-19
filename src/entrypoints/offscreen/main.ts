@@ -82,7 +82,7 @@ async function handle(msg: ToOffscreen) {
       stitcher = undefined;
       return true;
     case 'rec-start':
-      return recorder.start(msg.streamId, msg.width, msg.height, msg.meta);
+      return recorder.start(msg.streamId, msg.width, msg.height, msg.mic, msg.meta);
     case 'rec-pause':
       return recorder.pause(msg.on);
     case 'rec-stop':

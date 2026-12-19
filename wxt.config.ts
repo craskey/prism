@@ -24,6 +24,9 @@ export default defineConfig({
       extension_pages: "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
     },
     optional_host_permissions: ['<all_urls>'],
+    // The camera bubble is an extension page framed into the recorded tab, so the camera permission
+    // belongs to Prism (asked once), not to every site.
+    web_accessible_resources: [{ resources: ['bubble.html'], matches: ['<all_urls>'] }],
     // The automated test build gets all-sites access because no human can press the shortcut there.
     host_permissions: mode === 'test' ? ['<all_urls>'] : [],
     action: { default_title: 'Prism (Alt+Shift+S)' },

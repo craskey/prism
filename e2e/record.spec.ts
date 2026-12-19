@@ -105,3 +105,34 @@ test('discard throws the recording away', async ({ page, prism }) => {
   expect(id).toBeNull();
   expect(await prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
 });
+
+test('camera bubble and mic: bubble on the page (and after a page load), voice mixed in, gone on stop', async ({ page, prism }) => {
+  await prism.sw.evaluate(async () => {
+    const { prefs = {} } = await chrome.storage.local.get('prefs');
+    await chrome.storage.local.set({ prefs: { ...prefs, recCamera: true, recMic: true } });
+  });
+  await page.goto(LONG);
+  const t0 = Date.now();
+  const started = prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    return (globalThis as any).__prismTest.startRecording(tab);
+  }, LONG);
+  await expect(page.locator('prism-bubble')).toHaveCount(1); // up before the countdown
+  await page.keyboard.press('Enter');
+  expect(await started).toEqual({ ok: true });
+  expect((await prism.waitForLog('record', t0)).detail).toMatch(/· mic · camera$/);
+
+  // The bubble is showing a live camera picture (and no error note).
+  const bubbleFrame = () => page.frames().find((f) => f.url().endsWith('/bubble.html'));
+  await expect.poll(async () => bubbleFrame()?.evaluate(() => (document.querySelector('video') as HTMLVideoElement).videoWidth > 0 && document.querySelector('p')!.hidden), { timeout: 5000 }).toBe(true);
+
+  // A page load: the bubble comes back on the new page.
+  await page.goto(`${PARENT}/login.html`);
+  await expect(page.locator('prism-bubble')).toHaveCount(1);
+
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopRecording(false));
+  await expect(page.locator('prism-bubble')).toHaveCount(0);
+  await page.reload();
+  await page.waitForTimeout(500);
+  await expect(page.locator('prism-bubble')).toHaveCount(0); // no longer injected on new pages
+});

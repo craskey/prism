@@ -75,7 +75,7 @@ export type ToOffscreen =
   | { to: 'offscreen'; type: 'b-stop' } // abandon a run: release the stream (and Chrome's sharing indicator)
   | { to: 'offscreen'; type: 'ocr'; ids: string[] }
   | { to: 'offscreen'; type: 'ocr-now'; id: string }
-  | { to: 'offscreen'; type: 'rec-start'; streamId: string; width: number; height: number; meta: Omit<CaptureMeta, 'kind' | 'scale'> }
+  | { to: 'offscreen'; type: 'rec-start'; streamId: string; width: number; height: number; mic: boolean; meta: Omit<CaptureMeta, 'kind' | 'scale'> }
   | { to: 'offscreen'; type: 'rec-pause'; on: boolean }
   | { to: 'offscreen'; type: 'rec-stop'; keep: boolean }
   | { to: 'offscreen'; type: 'rec-state' };

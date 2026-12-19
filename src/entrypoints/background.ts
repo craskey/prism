@@ -3,6 +3,7 @@ import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
 import { displayTitle, fileName, getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, setCaptureFlow, trashCapture, type CaptureMeta } from '@/lib/captures';
 import { saveImage } from '@/lib/download';
+import { getPrefs } from '@/lib/prefs';
 import { applyAutoRedact } from '@/lib/redact-apply';
 import { toImage, type Sensitive } from '@/lib/redact';
 import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
@@ -214,6 +215,9 @@ async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; err
       throw e;
     });
     await ensureOffscreen();
+    const { recCamera, recMic } = await getPrefs();
+    // The bubble goes up first, so you can see yourself during the countdown.
+    if (recCamera) await showBubble(tab.id!);
     await countdown(tab.id!);
     // The tab's size, and its main heading as the default name (as screenshots get theirs).
     const [size] = await browser.scripting.executeScript({
@@ -228,13 +232,17 @@ async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; err
       streamId,
       width: w,
       height: h,
+      mic: recMic,
       meta: { url: tab.url ?? '', pageTitle: tab.title ?? '', ...(heading && { heading }), env: { browser: navigator.userAgent.match(/(Edg|Chrome)\/[\d.]+/)?.[0]?.replace('Edg', 'Edge') ?? '', os: uad?.platform ?? '', viewport: [vw, vh], dpr } },
     } satisfies ToOffscreen)) as { error?: string };
-    if (r?.error) throw new Error(r.error);
+    if (r?.error) {
+      await hideBubble(tab.id!);
+      throw new Error(r.error);
+    }
     const s = { tabId: tab.id!, elapsed: 0, paused: false, startedAt: Date.now() };
     await setRecSession(s);
     await badge(s);
-    await log({ spike: 'record', ok: true, detail: `recording started · ${(r as { mime?: string }).mime ?? ''}`, url: tab.url });
+    await log({ spike: 'record', ok: true, detail: `recording started · ${(r as { mime?: string }).mime ?? ''}${(r as { mic?: boolean }).mic ? ' · mic' : ''}${recCamera ? ' · camera' : ''}`, url: tab.url });
     return { ok: true };
   } catch (e) {
     await log({ spike: 'record', ok: false, detail: `Recording failed: ${String(e)}`, url: tab.url });
@@ -270,6 +278,20 @@ async function countdown(tabId: number) {
     .catch(() => {}); // pages Prism can't script still record, just without a countdown
 }
 
+// The camera bubble follows page loads when Prism may run on every site (granted for flows);
+// otherwise it stays on the page where recording started.
+const BUBBLE_ID = 'prism-bubble';
+async function showBubble(tabId: number) {
+  await browser.scripting.executeScript({ target: { tabId }, files: ['/camera-bubble.js'] }).catch(() => {});
+  if (!(await browser.permissions.contains(ALL_SITES))) return;
+  await browser.scripting.unregisterContentScripts({ ids: [BUBBLE_ID] }).catch(() => {});
+  await browser.scripting.registerContentScripts([{ id: BUBBLE_ID, js: ['camera-bubble.js'], matches: ['<all_urls>'], runAt: 'document_idle', persistAcrossSessions: false }]);
+}
+async function hideBubble(tabId: number) {
+  await browser.scripting.unregisterContentScripts({ ids: [BUBBLE_ID] }).catch(() => {});
+  await browser.tabs.sendMessage(tabId, { type: 'bubble-off' }, { frameId: 0 }).catch(() => {});
+}
+
 async function pauseRecording(on: boolean) {
   const s = await recSession();
   if (!s) return;
@@ -284,7 +306,9 @@ function stopRecording(keep: boolean) {
   return (stopping ??= (async () => {
     try {
       if (!(await recSession())) return null;
+      const s = (await recSession())!;
       const r = (await browser.runtime.sendMessage({ to: 'offscreen', type: 'rec-stop', keep } satisfies ToOffscreen)) as { id: string | null };
+      await hideBubble(s.tabId);
       await setRecSession(null);
       await badge(null);
       if (r?.id) await browser.tabs.create({ url: browser.runtime.getURL(`/video.html#${r.id}`) });
