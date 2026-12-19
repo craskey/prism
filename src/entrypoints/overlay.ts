@@ -1,0 +1,622 @@
+// Capture overlay (SPEC §5.1, §5.2, §6). Injected on demand into the top frame.
+// Frozen frame: the background snapshots the tab first; selection happens on that still image,
+// so hover menus stay open and area/element/visible captures are instant crops with no flash.
+
+import type { CaptureKind, CaptureMeta, Env } from '@/lib/captures';
+import type { PageMetrics, Rect, Saved, ToBackground, ToOverlay } from '@/lib/messages';
+import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
+import { blobToDataUrl } from '@/lib/image';
+import { CSS } from '@/overlay/styles';
+
+declare global {
+  interface Window {
+    __prismOverlay?: boolean;
+  }
+}
+
+const SNAP_PX = 6;
+const CLICK_PX = 4; // a drag shorter than this is a click
+const THUMB_MS = 6000;
+const MAX_THUMBS = 3;
+const DELAYS = [3, 5, 10];
+const LAST_AREA_KEY = 'lastArea';
+
+export default defineUnlistedScript(() => {
+  if (window.top !== window || window.__prismOverlay) return;
+  window.__prismOverlay = true;
+  listen(false);
+  mount();
+});
+
+const send = <T = any>(msg: ToBackground) => browser.runtime.sendMessage(msg) as Promise<T>;
+const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+const twoFrames = async () => {
+  await frame();
+  await frame();
+};
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+const ICON = {
+  area: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 5V3a1 1 0 0 1 1-1h2M11 2h2a1 1 0 0 1 1 1v2M14 11v2a1 1 0 0 1-1 1h-2M5 14H3a1 1 0 0 1-1-1v-2"/></svg>',
+  element: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="2" width="12" height="9" rx="1.5" stroke-dasharray="2 2"/><path d="M8 7l5 1.8-2.2.8-.8 2.2z" fill="currentColor"/></svg>',
+  full: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="1.5" width="10" height="13" rx="1.5"/><path d="M8 5v5M5.8 8 8 10.2 10.2 8"/></svg>',
+  visible: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 5.5h13"/></svg>',
+  delay: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="9" r="5.5"/><path d="M8 6.5V9l1.6 1M6.5 1.5h3"/></svg>',
+};
+
+function env(): Env {
+  const uad = (navigator as any).userAgentData;
+  const brand = uad?.brands?.find((b: { brand: string }) => /Chrome|Edge/.test(b.brand));
+  const browserName = brand ? `${brand.brand.replace('Google ', '').replace('Microsoft ', '')} ${brand.version}` : navigator.userAgent.match(/(Edg|Chrome)\/(\d+)/)?.slice(1).join(' ') ?? 'Chromium';
+  return { browser: browserName, os: uad?.platform || navigator.platform, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio };
+}
+
+const meta = (kind: CaptureKind): CaptureMeta => ({ kind, url: location.href, pageTitle: document.title, env: env() });
+
+function base64ToBlob(dataUrl: string): Blob {
+  // No fetch(): page CSP can block data: URLs, but decoding by hand is never blocked.
+  const [head, b64] = dataUrl.split(',');
+  const bin = atob(b64!);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: head!.slice(5, head!.indexOf(';')) });
+}
+
+function mount() {
+  const host = document.createElement('prism-overlay');
+  const shadow = host.attachShadow({ mode: 'closed' });
+  shadow.innerHTML = `<style>${CSS}</style>
+<div class="root">
+  <div class="stage" hidden>
+    <canvas class="frame"></canvas>
+    <div class="dim"></div>
+    <div class="sel" hidden><span class="size mono"></span></div>
+    <div class="hl" hidden><span class="mono"></span></div>
+    <div class="loupe" hidden><canvas width="15" height="15"></canvas><div class="info mono"><span class="xy"></span><span><i class="chip"></i><b class="hex"></b></span></div></div>
+    <div class="bar" role="toolbar" aria-label="Prism capture">
+      <button data-a="area" title="Drag to select an area">${ICON.area}Area</button>
+      <button data-a="element" title="Pick an element (Space)">${ICON.element}Element <kbd>␣</kbd></button>
+      <button data-a="full" title="Full page (F)">${ICON.full}Full page <kbd>F</kbd></button>
+      <button data-a="visible" title="Visible area (Enter)">${ICON.visible}Visible <kbd>↵</kbd></button>
+      <button data-a="delay" title="Delay (T: 3s, 5s, 10s)">${ICON.delay}<span class="delay-label">Delay</span> <kbd>T</kbd></button>
+      <span class="sep"></span>
+      <button data-a="close" aria-label="Close" title="Close (Esc)"><kbd>esc</kbd></button>
+    </div>
+    <div class="hint">Drag to select · click an element · C copies color</div>
+  </div>
+  <div class="count mono" hidden></div>
+  <div class="thumbs"></div>
+  <div class="flash"></div>
+</div>`;
+  document.documentElement.append(host);
+
+  const $ = <T extends Element>(s: string) => shadow.querySelector(s) as T;
+  const stage = $<HTMLDivElement>('.stage');
+  const frameCanvas = $<HTMLCanvasElement>('.frame');
+  const dim = $<HTMLDivElement>('.dim');
+  const sel = $<HTMLDivElement>('.sel');
+  const size = $<HTMLSpanElement>('.size');
+  const hl = $<HTMLDivElement>('.hl');
+  const loupe = $<HTMLDivElement>('.loupe');
+  const loupeCanvas = $<HTMLCanvasElement>('.loupe canvas');
+  const loupeXY = $<HTMLSpanElement>('.loupe .xy');
+  const loupeHex = $<HTMLElement>('.loupe .hex');
+  const loupeChip = $<HTMLElement>('.loupe .chip');
+  const bar = $<HTMLDivElement>('.bar');
+  const hint = $<HTMLDivElement>('.hint');
+  const delayLabel = $<HTMLSpanElement>('.delay-label');
+  const count = $<HTMLDivElement>('.count');
+  const thumbs = $<HTMLDivElement>('.thumbs');
+  const flash = $<HTMLDivElement>('.flash');
+
+  let snapshot: ImageBitmap | undefined;
+  let scale = 1; // snapshot pixels per CSS pixel, read from the bitmap (never from devicePixelRatio)
+  let open = false;
+  let opened = false;
+  let mode: 'area' | 'element' = 'area';
+  let drag: { x0: number; y0: number; x: number; y: number } | null = null;
+  let pointer = { x: innerWidth / 2, y: innerHeight / 2 };
+  let hit: Hit | null = null;
+  const ups: Element[] = []; // elements walked past with ↑, so ↓ can return
+  let delayIndex = -1;
+  let delayTimer: ReturnType<typeof setTimeout> | undefined;
+  let hex = '';
+
+  // ── open / close ────────────────────────────────────────────────────────────
+
+  async function openOn(dataUrl: string, t0: number) {
+    snapshot?.close();
+    snapshot = await createImageBitmap(base64ToBlob(dataUrl));
+    scale = snapshot.width / innerWidth;
+    frameCanvas.width = snapshot.width;
+    frameCanvas.height = snapshot.height;
+    frameCanvas.getContext('2d')!.drawImage(snapshot, 0, 0);
+    setMode('area');
+    drag = null;
+    sel.hidden = true;
+    dim.hidden = false;
+    delayIndex = -1;
+    delayLabel.textContent = 'Delay';
+    host.style.display = '';
+    stage.hidden = false;
+    open = true;
+    void send({ to: 'bg', type: 'probe-frames' });
+    const warm = opened;
+    opened = true;
+    requestAnimationFrame(() => requestAnimationFrame(() => send({ to: 'bg', type: 'overlay-painted', t0, warm })));
+  }
+
+  function close() {
+    open = false;
+    stage.hidden = true;
+    loupe.hidden = true;
+    hl.hidden = true;
+    clearTimeout(delayTimer);
+  }
+
+  function setMode(m: typeof mode) {
+    mode = m;
+    stage.classList.toggle('element', m === 'element');
+    bar.querySelector('[data-a="area"]')!.classList.toggle('on', m === 'area');
+    bar.querySelector('[data-a="element"]')!.classList.toggle('on', m === 'element');
+    hl.hidden = true;
+    loupe.hidden = m !== 'area';
+    hint.textContent = m === 'area' ? 'Drag to select · click an element · C copies color' : 'Click to capture · ↑ parent · ↓ child · Space for area';
+    hit = null;
+    ups.length = 0;
+    if (m === 'element') {
+      void updateHit();
+    } else {
+      updateLoupe();
+    }
+  }
+
+  // ── capture ─────────────────────────────────────────────────────────────────
+
+  async function crop(r: Rect): Promise<Blob> {
+    const sx = Math.max(0, Math.round(r.x * scale));
+    const sy = Math.max(0, Math.round(r.y * scale));
+    const sw = Math.max(1, Math.min(snapshot!.width - sx, Math.round(r.width * scale)));
+    const sh = Math.max(1, Math.min(snapshot!.height - sy, Math.round(r.height * scale)));
+    const c = new OffscreenCanvas(sw, sh);
+    c.getContext('2d')!.drawImage(snapshot!, sx, sy, sw, sh, 0, 0, sw, sh);
+    return c.convertToBlob({ type: 'image/png' });
+  }
+
+  // Clipboard write starts inside the gesture with a promised blob, so activation survives slow work (R2).
+  function clipboardFor(blob: Promise<Blob>) {
+    return navigator.clipboard
+      .write([new ClipboardItem({ 'image/png': blob })])
+      .then(() => ({ ok: true as const, error: '' }))
+      .catch((e: unknown) => ({ ok: false as const, error: String(e) }));
+  }
+
+  async function finish(kind: CaptureKind, blob: Promise<Blob>, copied: Promise<{ ok: boolean; error: string }>, t0: number, detail = '') {
+    const b = await blob;
+    const c = await copied;
+    const ms = Math.round(performance.now() - t0);
+    shutter();
+    const dataUrl = await blobToDataUrl(b);
+    const saved = await send<Saved>({ to: 'bg', type: 'save', dataUrl, meta: meta(kind) });
+    thumb(dataUrl, saved.id, c.ok);
+    void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+  }
+
+  function captureRect(kind: CaptureKind, r: Rect) {
+    const t0 = performance.now();
+    const blob = crop(r);
+    const copied = clipboardFor(blob);
+    close();
+    if (kind === 'area') void browser.storage.local.set({ [LAST_AREA_KEY]: { ...r, viewportWidth: innerWidth } });
+    void finish(kind, blob, copied, t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`);
+  }
+
+  function captureVisible() {
+    captureRect('visible', { x: 0, y: 0, width: innerWidth, height: innerHeight });
+  }
+
+  function captureFullPage() {
+    const t0 = performance.now();
+    let resolveBlob!: (b: Blob) => void;
+    let rejectBlob!: (e: unknown) => void;
+    const blob = new Promise<Blob>((res, rej) => {
+      resolveBlob = res;
+      rejectBlob = rej;
+    });
+    const copied = clipboardFor(blob);
+    close();
+    (async () => {
+      try {
+        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta('full-page') });
+        if (saved.error) throw new Error(saved.error);
+        resolveBlob(base64ToBlob(saved.dataUrl));
+        const c = await copied;
+        shutter();
+        thumb(saved.dataUrl, saved.id, c.ok);
+        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `full-page${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+      } catch (e) {
+        rejectBlob(e);
+        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: false, detail: `full-page failed: ${String(e)}`, url: location.href } });
+      }
+    })();
+  }
+
+  // Delay captures the live page after a countdown (for menus that only open on interaction).
+  function armDelay() {
+    delayIndex = (delayIndex + 1) % DELAYS.length;
+    const seconds = DELAYS[delayIndex]!;
+    delayLabel.textContent = `${seconds}s`;
+    clearTimeout(delayTimer);
+    delayTimer = setTimeout(() => void runDelay(seconds), 700);
+  }
+
+  async function runDelay(seconds: number) {
+    close();
+    for (let s = seconds; s > 0; s--) {
+      count.hidden = false;
+      count.textContent = String(s);
+      await sleep(1000);
+    }
+    count.hidden = true;
+    await twoFrames();
+    const t0 = performance.now();
+    const dataUrl = await send<string>({ to: 'bg', type: 'capture-visible' });
+    const blob = Promise.resolve(base64ToBlob(dataUrl));
+    void finish('delayed', blob, clipboardFor(blob), t0, `${seconds}s`);
+  }
+
+  async function repeatOn(dataUrl: string) {
+    snapshot?.close();
+    snapshot = await createImageBitmap(base64ToBlob(dataUrl));
+    scale = snapshot.width / innerWidth;
+    const stored = (await browser.storage.local.get(LAST_AREA_KEY))[LAST_AREA_KEY] as (Rect & { viewportWidth: number }) | undefined;
+    const r = stored && stored.viewportWidth === innerWidth ? stored : { x: 0, y: 0, width: innerWidth, height: innerHeight };
+    const t0 = performance.now();
+    const blob = crop(r);
+    void finish('repeat', blob, clipboardFor(blob), t0, stored ? 'last area' : 'no last area, visible');
+  }
+
+  function shutter() {
+    flash.classList.remove('on');
+    void flash.offsetWidth;
+    flash.classList.add('on');
+  }
+
+  // ── area mode: drag, snap, loupe ────────────────────────────────────────────
+
+  // Pull a point onto nearby element edges, like Figma. Hold Alt to turn it off.
+  function snap(x: number, y: number, off: boolean) {
+    if (off) return { x, y, snapped: false };
+    let bx = x;
+    let by = y;
+    let dx = SNAP_PX + 1;
+    let dy = SNAP_PX + 1;
+    // Probe around the pointer too: an edge 3 px away belongs to an element the pointer isn't over.
+    const near = new Set<Element>();
+    for (const [ox, oy] of [[0, 0], [-SNAP_PX, 0], [SNAP_PX, 0], [0, -SNAP_PX], [0, SNAP_PX]] as const) {
+      for (const el of document.elementsFromPoint(x + ox, y + oy).slice(0, 6)) near.add(el);
+    }
+    for (const el of near) {
+      if (el === host || el === document.documentElement || el === document.body) continue;
+      const r = el.getBoundingClientRect();
+      for (const ex of [r.left, r.right]) if (Math.abs(ex - x) < dx) (dx = Math.abs(ex - x)), (bx = ex);
+      for (const ey of [r.top, r.bottom]) if (Math.abs(ey - y) < dy) (dy = Math.abs(ey - y)), (by = ey);
+    }
+    const sx = dx <= SNAP_PX;
+    const sy = dy <= SNAP_PX;
+    return { x: sx ? bx : x, y: sy ? by : y, snapped: sx || sy };
+  }
+
+  const norm = (d: NonNullable<typeof drag>): Rect => ({
+    x: Math.min(d.x0, d.x),
+    y: Math.min(d.y0, d.y),
+    width: Math.abs(d.x - d.x0),
+    height: Math.abs(d.y - d.y0),
+  });
+
+  function drawSel(snapped: boolean) {
+    const r = norm(drag!);
+    sel.hidden = false;
+    dim.hidden = true;
+    Object.assign(sel.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` });
+    size.textContent = `${Math.round(r.width * scale)} × ${Math.round(r.height * scale)}`;
+    sel.classList.toggle('snap', snapped);
+  }
+
+  function updateLoupe() {
+    if (mode !== 'area' || !snapshot) return;
+    const ctx = loupeCanvas.getContext('2d')!;
+    ctx.imageSmoothingEnabled = false;
+    const px = Math.round(pointer.x * scale);
+    const py = Math.round(pointer.y * scale);
+    ctx.fillStyle = '#0E0E12';
+    ctx.fillRect(0, 0, 15, 15);
+    ctx.drawImage(snapshot, px - 7, py - 7, 15, 15, 0, 0, 15, 15);
+    const [r, g, b] = ctx.getImageData(7, 7, 1, 1).data;
+    hex = `#${[r, g, b].map((v) => v!.toString(16).padStart(2, '0')).join('')}`.toUpperCase();
+    loupeHex.textContent = hex;
+    loupeChip.style.background = hex;
+    loupeXY.textContent = `${Math.round(pointer.x)}, ${Math.round(pointer.y)}`;
+    const left = pointer.x + 24 + 120 > innerWidth ? pointer.x - 24 - 120 : pointer.x + 24;
+    const top = pointer.y + 24 + 150 > innerHeight ? pointer.y - 24 - 150 : pointer.y + 24;
+    Object.assign(loupe.style, { left: `${left}px`, top: `${top}px` });
+    loupe.hidden = false;
+  }
+
+  // ── element mode ────────────────────────────────────────────────────────────
+
+  let hitSeq = 0;
+  async function updateHit() {
+    const seq = ++hitSeq;
+    const h = await hitAt(pointer.x, pointer.y, host);
+    if (seq !== hitSeq || mode !== 'element') return;
+    ups.length = 0;
+    showHit(h);
+  }
+
+  function showHit(h: Hit | null) {
+    hit = h;
+    if (!h) {
+      hl.hidden = true;
+      return;
+    }
+    hl.hidden = false;
+    Object.assign(hl.style, { left: `${h.rect.x}px`, top: `${h.rect.y}px`, width: `${h.rect.width}px`, height: `${h.rect.height}px` });
+    (hl.firstElementChild as HTMLElement).textContent = h.label;
+  }
+
+  // ── events ──────────────────────────────────────────────────────────────────
+
+  stage.addEventListener('pointerdown', (e) => {
+    if ((e.target as Element).closest('.bar, .hint')) return;
+    e.preventDefault();
+    if (e.button === 2) return close();
+    if (e.button !== 0) return;
+    if (mode === 'element') return void (hit && captureRect('element', hit.rect));
+    const p = snap(e.clientX, e.clientY, e.altKey);
+    drag = { x0: p.x, y0: p.y, x: p.x, y: p.y };
+    stage.setPointerCapture(e.pointerId);
+  });
+
+  let rafPending = false;
+  stage.addEventListener('pointermove', (e) => {
+    pointer = { x: e.clientX, y: e.clientY };
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => {
+      rafPending = false;
+      if (mode === 'element') return void updateHit();
+      if (drag) {
+        const p = snap(pointer.x, pointer.y, e.altKey);
+        drag.x = p.x;
+        drag.y = p.y;
+        if (Math.abs(drag.x - drag.x0) >= CLICK_PX || Math.abs(drag.y - drag.y0) >= CLICK_PX) drawSel(p.snapped);
+      }
+      updateLoupe();
+    });
+  });
+
+  stage.addEventListener('pointerup', async (e) => {
+    if (!drag) return;
+    const d = { ...drag, x: drag.x, y: drag.y };
+    drag = null;
+    const r = norm(d);
+    if (r.width < CLICK_PX && r.height < CLICK_PX) {
+      // A click in area mode captures the element under the pointer.
+      const h = await hitAt(e.clientX, e.clientY, host);
+      if (h) captureRect('element', h.rect);
+      return;
+    }
+    captureRect('area', r);
+  });
+
+  stage.addEventListener('contextmenu', (e) => e.preventDefault());
+  stage.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
+
+  bar.addEventListener('click', (e) => {
+    const a = (e.target as Element).closest('button')?.dataset.a;
+    if (a === 'area') setMode('area');
+    if (a === 'element') setMode('element');
+    if (a === 'full') captureFullPage();
+    if (a === 'visible') captureVisible();
+    if (a === 'delay') armDelay();
+    if (a === 'close') close();
+  });
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!open) return;
+      const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
+      const handled = (() => {
+        switch (k) {
+          case 'Escape':
+            if (drag) {
+              drag = null;
+              sel.hidden = true;
+              dim.hidden = false;
+            } else close();
+            return true;
+          case ' ':
+            setMode(mode === 'area' ? 'element' : 'area');
+            return true;
+          case 'Enter':
+            if (mode === 'element' && hit) captureRect('element', hit.rect);
+            else captureVisible();
+            return true;
+          case 'f':
+            captureFullPage();
+            return true;
+          case 't':
+            armDelay();
+            return true;
+          case 'c':
+            if (mode === 'area' && hex) void navigator.clipboard.writeText(hex);
+            return true;
+          case 'ArrowUp': {
+            const el = hit?.el;
+            if (mode === 'element' && el?.parentElement && el.parentElement !== document.documentElement) {
+              ups.push(el);
+              showHit(rectHit(el.parentElement));
+            }
+            return true;
+          }
+          case 'ArrowDown':
+            if (mode === 'element' && ups.length) showHit(rectHit(ups.pop()!));
+            return true;
+        }
+        return ['ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown', 'Home', 'End'].includes(k);
+      })();
+      if (handled) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      }
+    },
+    true,
+  );
+
+  window.addEventListener('resize', () => open && close());
+
+  // ── thumbnails ──────────────────────────────────────────────────────────────
+
+  function thumb(dataUrl: string, id: string, copied: boolean) {
+    while (thumbs.children.length >= MAX_THUMBS) thumbs.firstElementChild!.remove();
+    const el = document.createElement('div');
+    el.className = 'thumb';
+    el.innerHTML = `<canvas></canvas>
+<p class="status${copied ? '' : ' fail'}"><b>${copied ? 'Copied. Paste anywhere.' : 'Not copied.'}</b></p>
+<div class="actions">
+  <button data-t="copy">Copy</button><button data-t="edit">Edit</button><button data-t="save">Save</button>
+  <button class="more" data-t="more" aria-label="More">⋯</button>
+  <div class="menu" hidden><button data-t="env">Copy environment</button><button data-t="delete">Delete</button></div>
+</div>`;
+    const blob = base64ToBlob(dataUrl);
+    const canvas = el.querySelector('canvas')!;
+    void createImageBitmap(blob).then((bmp) => {
+      // Cover-fit from the top, like a scrolled preview.
+      const w = 232 * devicePixelRatio;
+      const h = 132 * devicePixelRatio;
+      canvas.width = w;
+      canvas.height = h;
+      const s = Math.max(w / bmp.width, h / bmp.height);
+      canvas.getContext('2d')!.drawImage(bmp, (w - bmp.width * s) / 2, 0, bmp.width * s, bmp.height * s);
+      bmp.close();
+    });
+    canvas.draggable = true;
+    canvas.addEventListener('dragstart', (e) => {
+      e.dataTransfer!.setData('DownloadURL', `image/png:prism-${Date.now()}.png:${dataUrl}`);
+      e.dataTransfer!.effectAllowed = 'copy';
+    });
+    const status = el.querySelector('.status')!;
+    const menu = el.querySelector<HTMLDivElement>('.menu')!;
+    el.addEventListener('click', async (e) => {
+      const t = (e.target as Element).closest('button')?.dataset.t;
+      if (t !== 'more') menu.hidden = true;
+      if (t === 'copy') {
+        const c = await clipboardFor(Promise.resolve(blob));
+        status.className = `status${c.ok ? '' : ' fail'}`;
+        status.innerHTML = `<b>${c.ok ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>`;
+      }
+      if (t === 'edit') void send({ to: 'bg', type: 'open-capture', id });
+      if (t === 'save') {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `prism-${new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')}.png`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      }
+      if (t === 'more') menu.hidden = !menu.hidden;
+      if (t === 'env') {
+        const v = env();
+        await navigator.clipboard.writeText(`${v.browser} · ${v.os} · ${v.viewport.join('×')} @${v.dpr}x · ${location.href} · ${new Date().toISOString()}`);
+        status.innerHTML = '<b>Environment copied.</b>';
+      }
+      if (t === 'delete') {
+        void send({ to: 'bg', type: 'trash', id });
+        el.remove();
+      }
+    });
+    let timer = setTimeout(() => el.remove(), THUMB_MS);
+    el.addEventListener('mouseenter', () => clearTimeout(timer));
+    el.addEventListener('mouseleave', () => (timer = setTimeout(() => el.remove(), THUMB_MS)));
+    thumbs.append(el);
+  }
+
+  // ── full page helpers (driven by the background) ────────────────────────────
+
+  let hiddenFixed: { el: HTMLElement; value: string; priority: string }[] = [];
+  let restoreY = 0;
+  let restoreBehavior = '';
+
+  async function fpPrepare(): Promise<PageMetrics> {
+    host.style.display = 'none';
+    await twoFrames();
+    restoreY = scrollY;
+    restoreBehavior = document.documentElement.style.scrollBehavior;
+    document.documentElement.style.scrollBehavior = 'auto';
+    const lazy = [...document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]')];
+    lazy.forEach((img) => (img.loading = 'eager'));
+    await Promise.race([Promise.allSettled(lazy.map((img) => img.decode())), sleep(1500)]);
+    return {
+      scrollHeight: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
+      viewportWidth: innerWidth,
+      viewportHeight: innerHeight,
+      dpr: devicePixelRatio,
+      scrollY,
+    };
+  }
+
+  async function fpScroll(y: number, index: number): Promise<number> {
+    scrollTo(0, y);
+    // After the first screen, fixed and sticky elements would repeat on every frame.
+    if (index === 1) {
+      for (const el of document.querySelectorAll<HTMLElement>('body *')) {
+        const pos = getComputedStyle(el).position;
+        if (pos === 'fixed' || pos === 'sticky') {
+          hiddenFixed.push({ el, value: el.style.getPropertyValue('visibility'), priority: el.style.getPropertyPriority('visibility') });
+          el.style.setProperty('visibility', 'hidden', 'important');
+        }
+      }
+    }
+    await twoFrames();
+    await sleep(60);
+    return scrollY;
+  }
+
+  function fpRestore() {
+    hiddenFixed.forEach(({ el, value, priority }) => el.style.setProperty('visibility', value, priority));
+    hiddenFixed = [];
+    scrollTo(0, restoreY);
+    document.documentElement.style.scrollBehavior = restoreBehavior;
+    host.style.display = '';
+  }
+
+  // ── background messages ─────────────────────────────────────────────────────
+
+  browser.runtime.onMessage.addListener((msg: ToOverlay, _sender, sendResponse) => {
+    switch (msg.type) {
+      case 'open':
+        openOn(msg.snapshot, msg.t0).then(() => sendResponse(true));
+        return true;
+      case 'repeat':
+        repeatOn(msg.snapshot).then(() => sendResponse(true));
+        return true;
+      case 'prepare-capture':
+        // Prism must never appear in its own captures.
+        close();
+        thumbs.replaceChildren();
+        twoFrames().then(() => sendResponse(true));
+        return true;
+      case 'fp-prepare':
+        fpPrepare().then(sendResponse);
+        return true;
+      case 'fp-scroll':
+        fpScroll(msg.y, msg.index).then(sendResponse);
+        return true;
+      case 'fp-restore':
+        fpRestore();
+        sendResponse(true);
+        return;
+    }
+  });
+}

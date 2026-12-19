@@ -1,0 +1,597 @@
+# Prism — Frozen Product Spec v1.0
+
+> Status: **FROZEN** · 2026-12-19
+> Change rule: nothing in this file changes without a written entry in §20 Change Log stating *what*, *why*, and *what it displaces*. We build to this document; we do not redesign while building.
+
+---
+
+## 0. Frozen decisions
+
+| # | Decision | Value |
+|---|---|---|
+| 1 | Name | **Prism** |
+| 2 | First users | Technical teams: **Developers, UI/Design, QA** |
+| 3 | Later users | Phase 2: Product, Marketing/Sales, CX · Phase 3: everyone else |
+| 4 | Browsers | **Chrome + Edge** (Manifest V3, one codebase) |
+| 5 | Cloud | **None.** Local-only. Sharing = clipboard copy-paste + drag-out + file export |
+| 6 | AI | **On-device by default.** Optional cloud AI via user's own Claude API key (BYOK), stored locally |
+| 7 | Pricing | **Free.** No accounts, no tiers, no locks. Internal team test first |
+| 8 | UI framework | **Svelte 5** + TypeScript |
+| 9 | Distribution (test phase) | Unlisted Chrome Web Store + Edge Add-ons listing, or load-unpacked zip for the team |
+
+---
+
+## 1. Thesis
+
+Every other tool captures **pixels**. Prism captures **pixels + DOM + events** (a *semantic capture*). One capture can then become any output: screenshot, flow, bug report, video, GIF, Playwright test.
+
+**Tagline:** *Beyond pixels.*
+
+---
+
+## 2. Users and jobs (Phase 1)
+
+| User | Core job | Prism's answer |
+|---|---|---|
+| Developer | Reproduce and fix bugs fast | Replay buffer, console/network/HAR, environment stamp, element selectors |
+| UI / Design | Verify the build matches the design | Inspect capture (computed CSS), design overlay, ruler, color picker, responsive set |
+| QA | Prove pass/fail, report it, recheck every release | Flows with branches, step captions, paste-ready bug reports, regression diffs, Flow → Playwright |
+
+Shared constraints: they work on `localhost` and staging, staging often contains real personal data, everything ends up in Linear or Microsoft Teams **by paste**.
+
+---
+
+## 3. Principles (non-negotiable)
+
+1. **Acts on what has happened. Never interrupts what is happening.**
+2. **Zero decisions before capture.** Everything (crop, redact, output) is decided after.
+3. **One keystroke to capture, one more to share.**
+4. **Local by default.** Nothing leaves the machine unless the user pastes, drags, or exports it.
+5. **Never annoying.** Speed means nothing if the app is irritating.
+
+### 3.1 Anti-annoyance rules
+1. Buttons never move. Adaptive behavior uses one fixed **smart slot** whose label changes but position doesn't.
+2. No onboarding tours, no "What's new" pop-ups, no rating prompts, no upgrade prompts (it's free).
+3. No badges, no red dots, no sounds by default (shutter sound opt-in).
+4. Never steals focus from the page.
+5. All animation ≤ 150 ms, transform/opacity only, respects `prefers-reduced-motion`.
+6. Every automatic action has a **"Why?"** on hover and a **"Don't do this"** in place.
+7. Interruption only to prevent unrecoverable loss (see §4.3).
+8. Self-measuring: suggestion types under 20% acceptance auto-disable; L2 actions undone more than 10% of the time demote to L1. (Measured locally; no telemetry leaves the machine.)
+
+---
+
+## 4. Autonomy model
+
+### 4.1 Levels
+| Level | Name | Behavior |
+|---|---|---|
+| L0 | Off | Nothing |
+| L1 | Ghost | Faint suggestion. `Tab` accepts, ignoring = no |
+| L2 | Do + undo | Done automatically, visible marker, one-click undo |
+| L3 | Silent | Invisible background work (OCR, titles, tags) |
+
+### 4.2 Learning ladder
+- New behaviors start at **L1**.
+- 3 consecutive accepts in the same context (domain + behavior) promote to **L2**.
+- 2 dismissals in a context demote and stay off there until re-enabled.
+- An undo of an L2 action demotes it to **L1**.
+- **Habits** page (Settings) lists every learned habit in plain words; each editable/deletable. Stored locally only.
+
+### 4.3 Hard limits
+**Never autonomous:** sharing, uploading, permanent deletion, overwriting the clipboard after the user has used it, starting a recording, contacting anyone.
+
+**Allowed interruptions (loss prevention only):**
+- Mic silent 5 s into a recording with mic enabled
+- The recorded tab was closed
+- Storage nearly full (< 500 MB free in quota)
+- Copying/exporting a capture with an unredacted detected secret (API key / password / token) → single inline gate: **"Contains a secret. Blur it? [Blur] [Copy anyway]"**
+
+**Suggestion budget:** max 1 per capture, max 3 unsolicited per day, zero while typing, dragging, or recording.
+
+### 4.4 Context signals
+| Signal | Inferred context |
+|---|---|
+| `localhost`, `127.0.0.1`, `*.local`, `staging.*`, `dev.*`, `*.vercel.app`, `*.netlify.app` | Dev context → bug mode |
+| Console errors present on page | Something broke |
+| Docs/help-center domains, Notion, Confluence | Documentation |
+| Figma tab open | Design QA |
+| 3+ captures on one domain within 5 min with interactions between | A flow |
+| Repeated crop on same domain | Habit |
+| Past output choices per domain | Default output |
+
+Never used: time of day, tab count, browsing history outside captures.
+
+---
+
+## 5. Surfaces
+
+Prism has exactly **six** surfaces.
+
+### 5.1 Capture overlay (in-page)
+- Triggered by `Alt+Shift+S`. Injected on demand via `activeTab` + `scripting`. Shadow DOM, vanilla TS, < 20 KB gz.
+- Page dims to 40% ink. Slim command bar at top-center:
+
+```
+┌────────────────────────────────────────────────────────────────────┐
+│  ▭ Area   ◰ Element   ⤓ Full page   ▢ Visible   ⏱ Delay          │
+│                                            ● Record    ⫶ Flow       │
+└────────────────────────────────────────────────────────────────────┘
+```
+
+| Key | Action |
+|---|---|
+| drag | Area capture (default); captures on release |
+| click | Captures the element under the pointer |
+| `Space` | Toggle element mode |
+| `↑` / `↓` | Element mode: parent / child |
+| `F` | Full page |
+| `Enter` | Visible area (element mode: the highlighted element) |
+| `T` | Delay 3s (press again: 5s, 10s) |
+| arrows / `Shift`+arrows | Nudge selection 1px / 10px |
+| `Alt` (hold) | Disable element snapping |
+| `R` | Start recording |
+| `Esc` | Cancel |
+
+- Loupe: 8× magnifier, pixel coords, selection W×H, color under cursor. `C` copies hex.
+- Area selection snaps to element edges (L3); edge glows 80 ms on snap.
+
+### 5.2 Quick-access thumbnail
+- Appears bottom-right < 300 ms after capture. Image is **already on the clipboard**.
+- Layout:
+
+```
+┌──────────────────────────┐
+│   [ thumbnail preview ]  │
+│                          │
+│ Copy · Edit · ◆Smart · ⋯ │
+└──────────────────────────┘
+```
+- **Smart slot** (fixed position): `Copy report` on dev context with errors · `Add to flow` when flow active · `Copy` otherwise.
+- `⋯`: Save as… · Copy as Markdown · Copy with environment · Delete.
+- Draggable directly into Teams, Slack, Jira, GitHub, Figma (native drag-out; files via Chrome `DownloadURL` drag).
+- Auto-dismiss 6 s; hover pauses; stacks up to 3 vertically.
+- Microcopy: **"Copied. Paste anywhere."**
+
+### 5.3 Editor (app tab)
+```
+┌─ Prism ─────────────── [Image | Flow | Report | Video | GIF] ──── Copy ▾ ┐
+│ ┌──┐                                                      ┌───────────────┐│
+│ │↗ │                                                      │ Inspect       ││
+│ │▭ │                                                      │ Redact (3)    ││
+│ │T │               [ canvas ]                             │ Environment   ││
+│ │▒ │                                                      │ Export        ││
+│ │① │                                                      │               ││
+│ │⌗ │                                                      │               ││
+│ │◎ │                                                      │               ││
+│ │✎ │                                                      │               ││
+│ └──┘                                                      └───────────────┘│
+└────────────────────────────────────────────────────────────────────────────┘
+```
+| Tool | Key | Notes |
+|---|---|---|
+| Arrow | `A` | Snaps head to element center; carries element selector |
+| Box | `B` | Snaps to element bounds |
+| Text | `T` | |
+| Blur / pixelate | `X` | |
+| Step number | `N` | ①②③ auto-renumber |
+| Crop | `C` | Aspect presets |
+| Spotlight | `S` | Dim everything except selection |
+| Pen | `P` | |
+| Ruler | `M` | Distance between elements (from DOM boxes) |
+| Color pick | `I` | Hex/RGB/HSL |
+| Inspect | `⌥ click` | Computed CSS of clicked element: font, size, weight, color, padding, margin, selector |
+| Edit page text | `E` | Edit captured DOM text, re-render |
+
+- Non-destructive: original is never modified; edits stored as layers.
+- Undo/redo `⌘Z / ⇧⌘Z`, unlimited per session.
+
+### 5.4 Flow pill (in-page, while a flow is active)
+```
+●  Flow · 3 steps   ✅ 1   ❌ 2   ⏸   ■
+```
+- Top-center, 32 px tall, draggable. `1` = mark last step Expected, `2` = Failed. `■` ends the flow and opens it in the Editor.
+
+### 5.5 Recorder pill (in-page, while recording)
+```
+● 00:42   ‖   ✎   ◉ cam   ▬▬▬ mic   ■
+```
+- Recording red dot pulses at 1 Hz. Pen strokes fade after 3 s.
+
+### 5.6 Library (app tab, `Alt+Shift+L` — user-assigned, see §15)
+```
+┌────────────┬─────────────────────────────────────────────────────────────┐
+│ All        │  🔍 Search text, sites, or describe it…                     │
+│ Screenshots│ ─────────────────────────────────────────────────────────── │
+│ Flows      │  [card] [card] [card] [card] [card]                         │
+│ Recordings │  [card] [card] [card] [card] [card]                         │
+│ Reports    │                                                             │
+│ ── Sites ──│                                                             │
+│ localhost  │                                                             │
+│ app.acme…  │                                                             │
+│ ── Tags ── │                                                             │
+│ Trash      │                                                             │
+└────────────┴─────────────────────────────────────────────────────────────┘
+```
+| Key | Action |
+|---|---|
+| `/` | Focus search |
+| `J` / `K` | Next / previous |
+| `Space` | Quick preview |
+| `E` | Open editor |
+| `⌘C` | Copy |
+| `#` | Tag |
+| `⌫` | Move to Trash |
+| `⌘K` | Command bar |
+
+- Cards: thumbnail, AI title, favicon + domain, relative age. Video cards scrub on hover.
+- Duplicates collapse into stacks (L3). Trash retains 30 days.
+
+### 5.7 Command bar (`⌘K` in Library/Editor)
+Natural-language and fuzzy commands. Always shows the plan in one line before executing: *"Full page × 4 tabs → blur emails → 1 PDF. ↵ Run"*.
+
+---
+
+## 6. Capture modes (exact behavior)
+
+| Mode | Behavior | Acceptance |
+|---|---|---|
+| Area | Drag rectangle; snap to elements; nudge keys | Output pixel-exact at device pixel ratio |
+| Visible | Current viewport | < 300 ms to clipboard |
+| Full page | Scroll + capture + stitch; sticky/fixed elements captured once; lazy images forced to load; animations paused; infinite pages get a stop slider | No duplicated headers; no seams on a 20-screen page |
+| Element | Hover highlight; `↑/↓` traverse; optional padding (0/8/16/32 px) | Bounds match `getBoundingClientRect` within 1 px |
+| Scrollable element | Pick any scrollable container; full inner content stitched | Chat panels, tables, code blocks capture fully |
+| Delay | 3/5/10 s countdown, overlay hidden during countdown | Hover menus/tooltips capturable |
+| Freeze | Pauses CSS animations, transitions, media; blocks `mouseleave` effects | Dropdowns stay open |
+| Repeat last area | Same rectangle on current tab | Identical crop |
+| Responsive set | Captures at 375 / 768 / 1440 px widths via window resize sequence; composed side-by-side | Three captures + one composite |
+| Window / screen | `getDisplayMedia` picker; semantic features off | Works on any app |
+| Context menu | Capture this element / this image / selection as text card | |
+
+**Platform limit:** `chrome://`, `edge://`, and Web Store pages block content scripts. Prism falls back to window capture with the note: *"Chrome protects this page. Captured as a window instead."*
+
+---
+
+## 7. Flows
+
+### 7.1 Start
+1. `Alt+Shift+F` → flow pill appears, every capture appends.
+2. Thumbnail `◆ Start flow from here`.
+3. Library: multi-select → **Bind as flow**.
+4. Auto-suggest (L1) at next pause: *"4 captures on app.acme.com in 2 min. Bind as flow? ↵"*
+
+### 7.2 Step model
+Each step stores: image, URL, title, timestamp, environment, console errors since previous step, and the **action log** between the previous step and this one.
+
+Action log → caption (L3): *"Typed into **Email** · Typed into **Password** (masked) · Clicked **Log in** · Navigated to /dashboard"*.
+
+### 7.3 Auto-capture (opt-in per flow)
+Capture on every click that causes a DOM change > threshold and on every navigation. Debounced 400 ms after DOM settles.
+
+### 7.4 Outcomes and branches
+- Mark step ✅ Expected / ❌ Failed (`1` / `2`).
+- Outcome detection (L1): error toast/alert role elements, HTTP 4xx/5xx on the triggering request, console error → step pre-marked ❌ (unconfirmed, dashed).
+- Re-running a flow from the same start URL offers **Add as branch**. Branches render:
+
+```
+[Login] → [Credentials] → [Click Log in] ─┬─► ✅ Dashboard
+                                           └─► ❌ "Invalid password"
+```
+- Compare branch steps side-by-side with pixel diff.
+
+### 7.5 Outputs
+Filmstrip board · Markdown guide · PDF · single stitched tall image · GIF · Bug report (§9) · **Playwright test** (§10).
+
+---
+
+## 8. Recording and replay buffer
+
+### 8.1 Recording
+- Sources: **This tab** (default, semantic capture on) · Window · Screen.
+- Audio: mic, tab audio; live level meters. Camera bubble (circle, drag/resize, 3 sizes).
+- Pause/resume, pen + spotlight during recording, click ripples, keystroke display (modifier combos only, never plain text).
+- Countdown 3 s (skippable with `Enter`).
+- On stop → Editor opens with (L2): auto-zoom segments from real click targets, silence cuts marked gray, captions, title, chapters.
+- Microcopy: **"Ready. Zooms and captions added. Undo any of it."**
+- Outputs: MP4 (H.264), WebM (VP9), GIF (any range), still frame → screenshot.
+
+### 8.2 Replay buffer (opt-in, off by default)
+- Keeps last **60 s** of the active tab in memory: pixels (low-bitrate ring buffer), DOM events, console, network.
+- `Alt+Shift+B` saves it: video + steps + console + HAR.
+- Memory cap 150 MB; never written to disk until saved; paused on sites in the block list; indicator: small dot in toolbar icon only.
+
+---
+
+## 9. Bug report output
+
+Generated from a capture, flow, recording, or replay buffer.
+
+```
+## <AI title or user title>
+**Environment:** Chrome 143 · macOS 15 · 1440×900 @2x · https://staging.acme.com/login · 2026-12-19 14:22
+**Build:** <from meta[name=version|build|commit] if present>
+
+### Steps
+1. Opened /login
+2. Typed into Email
+3. Typed into Password (masked)
+4. Clicked "Log in"
+
+### Expected
+<from ✅ branch, or empty>
+
+### Actual
+<from ❌ step / error text>
+
+### Console
+<errors, deduped, max 20 lines>
+
+### Network
+<failed requests: method, URL, status>
+```
+
+### 9.1 Paste kit (no cloud)
+Clipboard constraints: one image per clipboard write; video/HAR cannot be placed on the clipboard. So:
+
+| Action | Clipboard content | Use |
+|---|---|---|
+| **Copy report** | `text/html` (formatted report) + `text/plain` (Markdown) | Paste into Linear/GitHub/Teams |
+| **Copy image** | `image/png` (annotated composite) | Paste after the report |
+| **Paste queue** | After each paste, `Alt+Shift+V` loads the next step image onto the clipboard; pill shows `Step 2/5 ready` | Multi-image tickets |
+| **Drag files** | Thumbnail strip in the report panel: drag video, HAR, images straight into the ticket | Attachments |
+| **Export bundle** | `.zip` with report.md, images, video, HAR | Archive / email |
+| **Export viewer** | One self-contained `.html` file: flow board, screenshots, inspect panel, console/network, video. Opens in any browser, no server | Drop into Teams or a ticket; receiver gets the interactive version |
+
+Exact paste rendering is verified against Microsoft Teams, Slack, GitHub Issues, and Linear (see §17 acceptance).
+
+---
+
+## 10. Flow → Playwright test
+- Converts a flow's action log into a Playwright `test()` with resilient locators: `getByRole` → `getByLabel` → `getByText` → `data-testid` → CSS fallback.
+- Passwords become `process.env.<NAME>` placeholders; typed values configurable as literals or fixtures.
+- ✅ steps become `expect(page).toHaveURL` / `toBeVisible` assertions; screenshots become `toHaveScreenshot` optional.
+- Deterministic generator first (no AI). Optional cloud AI refines naming and assertions.
+- Output: copy to clipboard or download `.spec.ts`.
+
+---
+
+## 11. Library and search
+- Storage: OPFS (files) + IndexedDB (metadata, index).
+- **L3 on every capture:** OCR text, AI title, tags, domain grouping, duplicate detection (perceptual hash).
+- Search: full-text (title, OCR, URL, tags, step captions) via MiniSearch; semantic search via on-device text embeddings; image-meaning search (CLIP) in v1.x.
+- Filters: type, site, date, tag, outcome (✅/❌).
+- Cleanup suggestion (L1, Library only, max monthly): *"140 captures unopened in 90 days. Archive?"*
+
+---
+
+## 12. Privacy and redaction
+- Password inputs: **always** masked in pixels, DOM, and logs. Not configurable.
+- Auto-redact detectors (L1 → L2 per domain): emails, phone numbers, card numbers (Luhn), API keys/tokens (provider prefixes + entropy), JWTs, IBANs; names/addresses via on-device model.
+- Redaction is applied using DOM boxes, so it is precise and survives scroll in recordings.
+- Header/cookie values stripped from HAR by default (`Authorization`, `Cookie`, `Set-Cookie`).
+- Block list: domains where Prism never injects or buffers.
+- Incognito: off by default; if enabled, captures auto-expire at session end.
+- No telemetry. No network calls except: (a) user-enabled cloud AI with their own key, (b) on-device model downloads (one-time, from a pinned CDN URL, shown in Settings).
+
+---
+
+## 13. AI
+
+| Feature | On-device | Cloud (BYOK, optional) |
+|---|---|---|
+| OCR | Tesseract.js (v1) → PaddleOCR on ONNX Runtime Web/WebGPU | — |
+| Titles, tags | Chrome/Edge built-in Prompt API where available; heuristic fallback (domain + page title + OCR keywords) | Claude Haiku 5.5 (`claude-haiku-5-5`) |
+| Semantic search | transformers.js small embedding model | — |
+| Captions | Whisper (base) via transformers.js/WebGPU | — |
+| PII detection | Regex + entropy + small NER model | — |
+| Bug summary | Template from structured data | Claude Sonnet 5.5 (`claude-sonnet-5-5`) |
+| Playwright refine | Deterministic generator | Claude Sonnet 5.5 |
+
+- Every AI feature has a non-AI fallback. The product works fully with AI off.
+- BYOK key stored in `chrome.storage.local`, never synced, never logged. Settings shows exactly what is sent before first use.
+
+---
+
+## 14. Design system
+
+### 14.1 Color tokens
+| Token | Dark (default) | Light |
+|---|---|---|
+| `--ink` (bg) | `#0E0E12` | `#FAFAFB` |
+| `--surface` | `#17171D` | `#FFFFFF` |
+| `--surface-2` | `#1F1F27` | `#F2F2F5` |
+| `--line` | `#26262E` | `#E4E4EA` |
+| `--text` | `#ECECF1` | `#14141A` |
+| `--muted` | `#8B8B97` | `#6B6B78` |
+| `--signal` (accent: capture + primary actions only) | `#6B8AFF` | `#3F55E0` |
+| `--on-signal` (text on accent) | `#0E0E12` | `#FFFFFF` |
+| `--spectrum` (brand moments only: icon, logo, store art) | `#5EE0FF → #5B7CFF → #7A4DFF` | same |
+| `--rec` (recording only) | `#FF3B30` | `#E5281D` |
+| `--fail` | `#FF6B6B` | `#D93636` |
+| `--pass` | `#3DF5B0` | `#00A870` |
+| `--focus` ring | `#6B8AFF` 2px, 2px offset | `#3F55E0` |
+
+Rule: only `--signal` and `--rec` carry color (plus `--pass`/`--fail` for outcomes). Everything else is neutral. `--spectrum` never appears in working UI.
+
+### 14.2 Type
+- UI: **Inter** (variable), 13 px base, 1.45 line height. Sizes: 11 / 13 / 15 / 20 / 28.
+- Mono: **JetBrains Mono** for timestamps, dimensions, hex, code, selectors.
+- Weights: 400, 500, 600. No bold 700 in UI.
+
+### 14.3 Space, radius, elevation
+- Spacing scale (px): 2, 4, 8, 12, 16, 24, 32, 48.
+- Radius: 6 (controls), 10 (cards, pills), 14 (panels).
+- Elevation: one shadow `0 8px 24px rgba(0,0,0,.35)` (dark) / `0 8px 24px rgba(20,20,26,.12)` (light). Overlays only.
+
+### 14.4 Motion
+- Durations: 80 ms (micro), 120 ms (default), 150 ms (max).
+- Easing: `cubic-bezier(.2,.8,.2,1)` out; springs only for drag.
+- Shutter: one 10% white flash, 80 ms.
+- Thumbnail: slide-in 12 px + fade, 120 ms.
+- Library → Editor: View Transition on the card image.
+- `prefers-reduced-motion`: all motion → instant opacity fade.
+
+### 14.5 Icons
+Lucide, 1.5 px stroke, 16 px (UI) / 20 px (tool rail).
+
+### 14.6 Voice and microcopy
+- Short, plain, present tense. No exclamation marks. No "Oops".
+- Examples: "Copied. Paste anywhere." · "Ready. Zooms and captions added. Undo any of it." · "Chrome protects this page. Captured as a window instead." · "Contains a secret. Blur it?"
+
+---
+
+## 15. Architecture
+
+```
+┌──────────────────────── Chrome / Edge ───────────────────────┐
+│ Service worker: commands · routing · permissions · jobs      │
+│   ├─► Overlay (on-demand, Shadow DOM, vanilla TS)            │
+│   ├─► Event logger (on-demand content script, all_frames)    │
+│   ├─► Offscreen document: tabCapture · WebCodecs · buffer    │
+│   └─► App tab (Svelte 5): Library · Editor · Settings        │
+│         └─► Workers (Comlink): OCR · encode · export · search│
+│ Storage: OPFS (blobs) + IndexedDB via idb (metadata/index)   │
+└──────────────────────────────────────────────────────────────┘
+```
+
+| Concern | Choice |
+|---|---|
+| Build | WXT (Vite), pnpm |
+| Language | TypeScript strict |
+| UI | Svelte 5 (runes) |
+| Styling | Plain CSS + tokens (§14) |
+| Overlay | Vanilla TS + Canvas 2D in Shadow DOM |
+| Editor | Canvas bitmap + SVG annotation layer; export via OffscreenCanvas in worker |
+| Video | `chrome.tabCapture` → offscreen doc; WebCodecs encode; Mediabunny mux; ffmpeg.wasm fallback only |
+| Video preview/export compositor | WebGL2 |
+| Full page | Scroll + capture + stitch (see §19 risk R1) |
+| Event log | Custom lightweight logger (rrweb deferred to Phase 2 demos) |
+| Search | MiniSearch + transformers.js embeddings |
+| Workers | Comlink |
+| Lint/format | Biome |
+| Tests | Vitest (unit), Playwright with extension loaded (e2e) |
+
+### 15.1 Permissions
+`activeTab`, `scripting`, `tabCapture`, `offscreen`, `storage`, `unlimitedStorage`, `clipboardWrite`, `contextMenus`, `downloads`. Optional (requested when the feature is first enabled): `<all_urls>` host permission (auto-capture flows, replay buffer), `webNavigation`.
+
+### 15.2 Shortcuts
+Chrome allows max **4** suggested shortcuts in the manifest; others are user-assignable in `chrome://extensions/shortcuts`.
+
+| Command | Default |
+|---|---|
+| Open capture overlay | `Alt+Shift+S` |
+| Start/stop flow | `Alt+Shift+F` |
+| Save replay buffer | `Alt+Shift+B` |
+| Repeat last area | `Alt+Shift+R` |
+| Open Library | (user-assigned; also via toolbar icon) |
+| Paste queue next | (user-assigned; also via flow pill button) |
+
+In-overlay/editor keys (§5) are handled by Prism directly and don't count toward the limit.
+
+### 15.3 Data model
+```ts
+type Capture = {
+  id: string; kind: 'image' | 'video'; createdAt: number;
+  url: string; domain: string; pageTitle: string;
+  env: { browser: string; os: string; viewport: [number, number]; dpr: number; build?: string };
+  files: { original: string; render?: string; thumb: string };   // OPFS paths
+  layers: Annotation[]; redactions: Redaction[];
+  dom?: string;                                                  // OPFS path to snapshot
+  ocrText?: string; title?: string; tags: string[]; phash?: string;
+  flowId?: string; stepIndex?: number; outcome?: 'pass' | 'fail' | 'unconfirmed';
+  actions?: ActionEvent[]; console?: ConsoleEntry[]; network?: NetworkEntry[];
+  deletedAt?: number;
+};
+type Flow = { id: string; name: string; startUrl: string; branches: { id: string; stepIds: string[] }[]; createdAt: number };
+type Habit = { context: string; behavior: string; level: 0 | 1 | 2 | 3; accepts: number; dismisses: number };
+```
+
+---
+
+## 16. Performance budgets (release-blocking)
+
+| Metric | Budget |
+|---|---|
+| Shortcut → overlay visible (frozen frame) | < 150 ms |
+| Capture → thumbnail + clipboard | < 300 ms |
+| Open editor | < 400 ms |
+| Overlay bundle | < 20 KB gz |
+| Cost on pages not using Prism | 0 (no content script) |
+| Idle RAM | ≈ 0 (SW asleep) |
+| Library scroll, 10k items | 60 fps |
+| Full page, 10-screen page | < 3 s (target; see R1) |
+| Replay buffer | < 150 MB RAM |
+
+---
+
+## 17. Releases
+
+Each release ships only when its acceptance list passes.
+
+**Current focus: v0.1.** Prism must be the best screenshot tool available before any later release starts. Flows, recording, and automation wait until v0.1 is excellent and in daily use by the team.
+
+### v0.1 — Capture core
+Area, Visible, Full page, Element, Scrollable element, Delay, Freeze, Repeat last area · Thumbnail with smart slot · Editor: arrow, box, text, blur, step numbers, crop, pen · Environment stamp · Password masking + auto-redact (L1) · Local Library with OCR search, AI/heuristic titles, Trash.
+
+Acceptance: budgets §16 met · paste of image into Teams, Slack, GitHub, and Linear works · full-page capture correct on 5 reference sites (one with sticky header, one infinite scroll, one lazy-load, one SPA, one localhost app).
+
+### v0.2 — Flows
+Manual + auto flows, flow pill, step captions from action log, ✅/❌ marking, branches, outcome detection (L1), auto-grouping suggestion (L1), outputs: filmstrip, Markdown, PDF, stitched image.
+
+Acceptance: a 5-step login flow (success + failure branch) produces a correct Markdown guide in under 2 s.
+
+### v0.3 — Dev bug kit
+Tab recording with event log · Replay buffer · Console + network + HAR capture · Bug report output · Paste kit (copy report, paste queue, drag files, zip bundle, `.html` viewer export).
+
+Acceptance: pasted report renders correctly in Teams, Slack, GitHub Issues, and Linear · `.html` viewer opens offline in Chrome/Edge with flow board, inspect, and video working · replay buffer saves the last 60 s within 1 s.
+
+### v0.4 — UI and QA power
+Inspect capture (computed CSS) · Ruler · Color picker · Design overlay (image overlay with opacity + difference blend) · Responsive set · Edit page text.
+
+### v1.0 — Automation
+Flow → Playwright · Regression diff (re-run flow, per-step pixel diff) · Live captures (re-capture by URL + selector on demand) · Batch URL capture · Command bar · Habits page · Auto-zoom, silence cut, captions for recordings · Optional BYOK cloud AI.
+
+### Phase 2 (Product, Marketing/Sales, CX)
+Video messages with camera polish, guides with embeds, beautify backgrounds/device frames, interactive demos (rrweb), help-center embeds, optional cloud sharing (re-decide), Firefox (re-decide).
+
+### Phase 3 (everyone)
+Research clipping, evidence capture, page watching, social presets.
+
+---
+
+## 18. Out of scope (until a Change Log entry says otherwise)
+Accounts · cloud storage/share links · paid tiers · direct Jira/Linear/GitHub API integrations · Firefox/Safari · mobile · desktop app · telemetry.
+
+---
+
+## 19. Known platform risks (spike in week 1 of v0.1)
+
+| ID | Risk | Mitigation to test |
+|---|---|---|
+| R1 | `captureVisibleTab` is rate-limited (~2 calls/s) → slow full page | **Resolved 2026-12-19.** Method B (frames from a short-lived `tabCapture` stream, read with `MediaStreamTrackProcessor`) is the default: 2.6 s for 11 screens, correct output, verified by hand. Method A (scroll + `captureVisibleTab`) is the fallback when tab capture is unavailable: 5.2 s for 10 screens. Chrome's capture indicator shows during B and cannot be hidden; a "Quiet full page" setting (method A) is planned. `chrome.debugger` route rejected (shows banner). |
+| R2 | Clipboard image write requires focused document | **Resolved 2026-12-19.** Write inside the user gesture with a promised `ClipboardItem` blob, so slow captures keep activation. Passes for keyboard, click, and shortcut-only paths (e2e). |
+| R3 | `Alt+Shift` switches keyboard layout on some Windows setups | Remappable; detect Windows and suggest alternative in Settings |
+| R4 | Cross-origin iframes: element bounds need per-frame scripts | **Resolved 2026-12-19.** Pickers in every reachable frame report rects upward with frame offsets; exact element captured inside a cross-origin iframe (e2e). Without host permission for the frame's origin, the iframe box is captured. |
+| R5 | Built-in Prompt API availability varies by device/browser | Heuristic fallback always present |
+| R6 | WebGPU unavailable on some machines | WASM fallback for OCR/Whisper; captions marked "slower on this device" |
+| R7 | OPFS quota eviction | Request `unlimitedStorage`; show storage meter in Settings |
+| R8 | Paste rendering differs across Teams/Slack/Linear | Per-target HTML templates; acceptance tests in §17 |
+
+---
+
+## 20. Change Log
+
+| Date | Change | Why | Displaces |
+|---|---|---|---|
+| 2026-12-19 | v1.0 frozen | — | — |
+| 2026-12-19 | Added `.html` viewer export to v0.3 paste kit | No cloud means receivers only get static outputs; a self-contained file restores the interactive view | Nothing |
+| 2026-12-19 | Removed Jira from acceptance targets | Team does not use Jira | Jira paste tests |
+| 2026-12-19 | Declared v0.1 (screenshot core) as sole current focus | Best screenshot tool first; prove it in daily team use | Later releases wait |
+| 2026-12-19 | Ticket tool set to Linear | Team uses Linear | — |
+| 2026-12-19 | Tagline changed to "Beyond pixels." | Owner preference; short, names the core difference | "Capture once. Output anything." |
+| 2026-12-19 | Full page uses method B (tab capture) by default, method A as fallback; R1, R2, R4 resolved | Week-1 measurements (see §19) | Full-page design open question |
+| 2026-12-19 | Capture scale is read from the captured bitmap, never from `devicePixelRatio` | `captureVisibleTab` can return images at a different scale than the page reports | — |
+| 2026-12-19 | Brand color: Spectrum (cyan → blue → violet); accent `--signal` becomes blue `#6B8AFF` / `#3F55E0`; icon redrawn without glow | Owner found mint odd; spectrum matches the prism and "Beyond pixels" | Signal mint `#3DF5B0` |
+| 2026-12-19 | Overlay sits on a frozen frame: the tab is snapshotted on the shortcut and selection happens on that still image | Hover menus and tooltips stay open, loupe works, area/element/visible captures are instant crops with no flash (owner chose) | Live-page overlay; Freeze mode (`Z`) removed as unnecessary |
+| 2026-12-19 | Overlay budget 50 → 150 ms | Frozen frame adds one `captureVisibleTab` (~50 ms measured, median) | §16 50 ms |
+| 2026-12-19 | Area capture fires on mouse release; a click (no drag) captures the element under the pointer | One gesture to capture, like CleanShot; nudge keys deferred to the editor's crop | Nudge-before-capture |

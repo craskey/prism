@@ -1,0 +1,9 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Prism test · cross-origin iframe</title>
+<style>body{font:15px/1.6 system-ui;max-width:900px;margin:32px auto;padding:0 16px}iframe{width:100%;height:420px;border:8px solid #ccc;padding:12px;border-radius:6px}button{font:inherit;padding:8px 14px}#parent-btn{background:#00a0ff;color:#00a0ff;border:0}</style></head>
+<body>
+<h1>Parent page (localhost:5174)</h1>
+<p><button id="parent-btn">Parent button</button> Element mode: hover this button, then hover the buttons inside the frame below.</p>
+<iframe src="http://127.0.0.1:5175/child.html" title="Cross-origin child"></iframe>
+</body></html>

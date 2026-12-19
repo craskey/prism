@@ -1,0 +1,31 @@
+<!-- Prism app icon, master (used for 32 px and up). Spectrum facets: cyan lit left, blue right, violet base. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1A1A22"/>
+      <stop offset="1" stop-color="#0B0B0F"/>
+    </linearGradient>
+    <linearGradient id="left" x1="30" y1="30" x2="64" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7FF0FF"/>
+      <stop offset="1" stop-color="#38C8F5"/>
+    </linearGradient>
+    <linearGradient id="right" x1="98" y1="30" x2="64" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5B7CFF"/>
+      <stop offset="1" stop-color="#3F55E0"/>
+    </linearGradient>
+    <linearGradient id="base" x1="0" y1="82" x2="0" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7A4DFF"/>
+      <stop offset="1" stop-color="#5530CC"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="28" fill="url(#bg)"/>
+  <rect x=".75" y=".75" width="126.5" height="126.5" rx="27.25" fill="none" stroke="#FFFFFF" stroke-opacity=".13" stroke-width="1.5"/>
+  <g stroke-linejoin="round">
+    <path d="M64 19 L64 82 L19 104 Z" fill="url(#left)" stroke="url(#left)" stroke-width="2"/>
+    <path d="M64 19 L109 104 L64 82 Z" fill="url(#right)" stroke="url(#right)" stroke-width="2"/>
+    <path d="M19 104 L64 82 L109 104 Z" fill="url(#base)" stroke="url(#base)" stroke-width="2"/>
+  </g>
+  <!-- light catching the leading edge -->
+  <path d="M64 21 L22 101" stroke="#FFFFFF" stroke-opacity=".55" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M64 21 L64 80" stroke="#FFFFFF" stroke-opacity=".18" stroke-width="1.5" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,34 @@
+import { defineConfig } from 'wxt';
+
+// See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
+export default defineConfig({
+  srcDir: 'src',
+  modules: ['@wxt-dev/module-svelte'],
+  manifest: ({ mode }) => ({
+    name: 'Prism',
+    description: 'Beyond pixels.',
+    permissions: [
+      'activeTab',
+      'scripting',
+      'tabCapture',
+      'offscreen',
+      'storage',
+      'unlimitedStorage',
+      'clipboardWrite',
+    ],
+    optional_host_permissions: ['<all_urls>'],
+    // The automated test build gets all-sites access because no human can press the shortcut there.
+    host_permissions: mode === 'test' ? ['<all_urls>'] : [],
+    action: { default_title: 'Prism (Alt+Shift+S)' },
+    commands: {
+      'open-overlay': {
+        suggested_key: { default: 'Alt+Shift+S' },
+        description: 'Open capture overlay',
+      },
+      'repeat-capture': {
+        suggested_key: { default: 'Alt+Shift+R' },
+        description: 'Capture visible area immediately',
+      },
+    },
+  }),
+});
