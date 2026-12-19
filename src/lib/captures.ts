@@ -22,6 +22,8 @@ export type CaptureMeta = {
   scale: number;
   // First heading inside the captured region, read from the page: the default name.
   heading?: string;
+  // A visible error message at capture time (role="alert" etc.): a flow step's suggested ✗.
+  alert?: string;
 };
 
 // Editor state, stored beside the untouched original (SPEC §5.3: non-destructive).
@@ -45,6 +47,8 @@ export type Capture = CaptureMeta & {
   // What Prism found at capture time (image pixels); secrets are blurred via `edit`, the rest suggested.
   sensitive?: Sensitive[];
   edit?: Edit;
+  // Set when the capture is a step of a flow.
+  flowId?: string;
   deletedAt?: number;
 };
 
@@ -55,17 +59,19 @@ const THUMB_MAX_HEIGHT = 720; // tall full-page captures are cut to their top
 const DB = 'prism';
 const STORE = 'captures';
 
-function open(): Promise<IDBDatabase> {
+// v1: captures. v2: flows (SPEC §7). Upgrades keep existing data.
+export function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => {
-      const s = req.result.createObjectStore(STORE, { keyPath: 'id' });
-      s.createIndex('createdAt', 'createdAt');
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = (e) => {
+      if (e.oldVersion < 1) req.result.createObjectStore(STORE, { keyPath: 'id' }).createIndex('createdAt', 'createdAt');
+      if (e.oldVersion < 2) req.result.createObjectStore('flows', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
+const open = openDb;
 
 async function run<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
   const db = await open();
@@ -119,6 +125,7 @@ export async function listCaptures(): Promise<Capture[]> {
   return all.sort((a, b) => b.createdAt - a.createdAt);
 }
 
+export const setCaptureFlow = (id: string, flowId: string) => update(id, { flowId });
 export const setOcr = (id: string, ocrText: string, ocrLines: OcrLines) => update(id, { ocrText, ocrLines });
 // An empty name goes back to the default (heading, then page title).
 export const setTitle = (id: string, title: string) => update(id, { title: title.trim() || undefined });

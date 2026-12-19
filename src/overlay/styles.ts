@@ -107,6 +107,11 @@ export const CSS = /* css */ `
 .thumb .status { margin: 8px 2px 6px; font-size: 12px; color: var(--muted); }
 .thumb .status b { color: var(--text); font-weight: 500; }
 .thumb .status.fail b { color: var(--fail); }
+.thumb .marks { display: flex; gap: 4px; margin: 0 0 6px; }
+.thumb .marks button { flex: 1; height: 26px; line-height: 26px; background: var(--surface-2); font-size: 12px; }
+.thumb .marks button.on[data-t="pass"] { background: rgba(61,245,176,.16); color: #3DF5B0; }
+.thumb .marks button.on[data-t="fail"] { background: rgba(255,107,107,.16); color: var(--fail); }
+.thumb .status .step { display: inline-block; padding: 0 6px; margin-right: 2px; border-radius: 4px; background: rgba(255,59,48,.16); color: #FF6B6B; font-weight: 600; font-size: 11px; }
 .thumb .actions { display: flex; gap: 2px; position: relative; }
 .thumb button {
   all: unset; cursor: pointer; flex: 1; text-align: center; height: 28px; line-height: 28px;

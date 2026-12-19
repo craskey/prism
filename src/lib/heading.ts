@@ -24,3 +24,20 @@ export function findHeading(region?: Rect, root: ParentNode = document): string 
   if (!best) return undefined;
   return best.text.length > MAX ? `${best.text.slice(0, MAX - 1).trimEnd()}…` : best.text;
 }
+
+// A visible error message inside `region` (viewport px): what a flow step suggests as ✗.
+// Only explicit signals (alerts, assertive live regions, invalid fields), never class-name guesses.
+export function findAlert(region?: Rect, root: ParentNode = document): string | undefined {
+  const inRegion = (r: DOMRect) =>
+    r.width > 0 && r.height > 0 && (!region || (r.right > region.x && r.left < region.x + region.width && r.bottom > region.y && r.top < region.y + region.height));
+  for (const el of root.querySelectorAll<HTMLElement>('[role="alert"], [aria-live="assertive"]')) {
+    const text = clean(el.innerText || '');
+    if (text && inRegion(el.getBoundingClientRect())) return text.length > MAX ? `${text.slice(0, MAX - 1)}…` : text;
+  }
+  for (const el of root.querySelectorAll<HTMLElement>('[aria-invalid="true"]')) {
+    if (!inRegion(el.getBoundingClientRect())) continue;
+    const label = clean((el as HTMLInputElement).labels?.[0]?.innerText || el.getAttribute('aria-label') || (el as HTMLInputElement).name || '');
+    return label ? `${label} is invalid` : 'A field is invalid';
+  }
+  return undefined;
+}

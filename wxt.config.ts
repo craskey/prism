@@ -36,6 +36,10 @@ export default defineConfig({
         suggested_key: { default: 'Alt+Shift+R' },
         description: 'Capture visible area immediately',
       },
+      'toggle-flow': {
+        suggested_key: { default: 'Alt+Shift+F' },
+        description: 'Start or stop a flow',
+      },
       // No default key: Chrome allows 4 suggested shortcuts; assign one in chrome://extensions/shortcuts.
       'open-library': { description: 'Open Library' },
     },

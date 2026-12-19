@@ -8,7 +8,7 @@ import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
 import { forClipboard } from '@/lib/prefs';
-import { findHeading } from '@/lib/heading';
+import { findAlert, findHeading } from '@/lib/heading';
 import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
 
 declare global {
@@ -54,7 +54,21 @@ function env(): Env {
   return { browser: browserName, os: uad?.platform || navigator.platform, viewport: [innerWidth, innerHeight], dpr: devicePixelRatio };
 }
 
-const meta = (kind: CaptureKind, scale: number, heading?: string): CaptureMeta => ({ kind, url: location.href, pageTitle: document.title, env: env(), scale, heading });
+const meta = (kind: CaptureKind, scale: number, region?: Rect, root: ParentNode = document): CaptureMeta => ({
+  kind,
+  url: location.href,
+  pageTitle: document.title,
+  env: env(),
+  scale,
+  heading: findHeading(region, root),
+  alert: findAlert(region, root),
+});
+
+// The flow pill (flow.ts) must never be in a capture.
+const pill = (show: boolean) => {
+  const el = document.querySelector<HTMLElement>('prism-flow-pill');
+  if (el) el.style.display = show ? '' : 'none';
+};
 
 function base64ToBlob(dataUrl: string): Blob {
   // No fetch(): page CSP can block data: URLs, but decoding by hand is never blocked.
@@ -157,6 +171,7 @@ function mount() {
   }
 
   function close() {
+    pill(true);
     open = false;
     stage.hidden = true;
     loupe.hidden = true;
@@ -204,10 +219,11 @@ function mount() {
 
   // One path for every capture. With secrets on screen, Prism saves first so the clipboard gets the
   // version with them hidden; otherwise the original is copied at once and saved alongside.
-  // `heading` is read now, synchronously: the page under the frozen frame is still as captured.
-  function deliver(kind: CaptureKind, original: Promise<Blob>, sensitive: Promise<Sensitive[]>, t0: number, detail = '', heading?: string) {
+  // `region` is read now, synchronously: the page under the frozen frame is still as captured.
+  function deliver(kind: CaptureKind, original: Promise<Blob>, sensitive: Promise<Sensitive[]>, t0: number, detail = '', region?: Rect) {
+    const m = meta(kind, scale, region);
     const save = Promise.all([original, sensitive]).then(async ([b, sens]) =>
-      send<Saved>({ to: 'bg', type: 'save', dataUrl: await blobToDataUrl(b), meta: meta(kind, scale, heading), sensitive: sens }),
+      send<Saved>({ to: 'bg', type: 'save', dataUrl: await blobToDataUrl(b), meta: m, sensitive: sens }),
     );
     const toCopy = Promise.all([original, sensitive]).then(([b, sens]) =>
       sens.some((x) => AUTO_BLUR.includes(x.kind)) ? save.then((sv) => base64ToBlob(sv.dataUrl)) : b,
@@ -218,9 +234,9 @@ function mount() {
       const ms = Math.round(performance.now() - t0);
       const saved = await save;
       shutter();
-      thumb(saved.dataUrl, saved.id, c.ok, saved.hidden);
+      thumb(saved.dataUrl, saved.id, c.ok, saved.hidden, saved.flowStep);
       const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
-      void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
+      void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms, detail: `${kind}${detail ? ` · ${detail}` : ''}${extra}${saved.flowStep ? ` · step ${saved.flowStep}` : ''}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
     })();
   }
 
@@ -231,7 +247,7 @@ function mount() {
     const blob = crop(r);
     close();
     if (kind === 'area') void browser.storage.local.set({ [LAST_AREA_KEY]: { ...r, viewportWidth: innerWidth } });
-    deliver(kind, blob, inRegion(r), t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`, findHeading(r, document));
+    deliver(kind, blob, inRegion(r), t0, `${Math.round(r.width)}×${Math.round(r.height)} at ${Math.round(r.x)},${Math.round(r.y)} @${scale}x`, r);
   }
 
   function captureVisible() {
@@ -252,13 +268,13 @@ function mount() {
       try {
         const kind = target === 'box' ? 'scroll' : 'full-page';
         // The whole page or box is in the picture, so its first heading names it.
-        const heading = findHeading(undefined, target === 'box' && scrollBox ? scrollBox : document);
-        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta(kind, scale, heading), target });
+        const root = target === 'box' && scrollBox ? scrollBox : document;
+        const saved = await send<Saved & { error?: string }>({ to: 'bg', type: 'full-page', meta: meta(kind, scale, undefined, root), target });
         if (saved.error) throw new Error(saved.error);
         resolveBlob(base64ToBlob(saved.dataUrl));
         const c = await copied;
         shutter();
-        thumb(saved.dataUrl, saved.id, c.ok, saved.hidden);
+        thumb(saved.dataUrl, saved.id, c.ok, saved.hidden, saved.flowStep);
         const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
         void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: c.ok, ms: Math.round(performance.now() - t0), detail: `${kind}${extra}${c.ok ? '' : ` · ${c.error}`}`, url: location.href } });
       } catch (e) {
@@ -285,16 +301,19 @@ function mount() {
       await sleep(1000);
     }
     count.hidden = true;
+    window.__prismFlowFlush?.();
+    pill(false);
     maskPasswords();
     await twoFrames();
     const t0 = performance.now();
     const dataUrl = await send<string>({ to: 'bg', type: 'capture-visible' });
     unmaskPasswords();
+    pill(true);
     const bmp = await createImageBitmap(base64ToBlob(dataUrl));
     scale = bmp.width / innerWidth;
     bmp.close();
     found = Promise.resolve(scanDocument(host, viewport()));
-    deliver('delayed', Promise.resolve(base64ToBlob(dataUrl)), inRegion(viewport()), t0, `${seconds}s`, findHeading(viewport()));
+    deliver('delayed', Promise.resolve(base64ToBlob(dataUrl)), inRegion(viewport()), t0, `${seconds}s`, viewport());
   }
 
   async function repeatOn(dataUrl: string) {
@@ -306,7 +325,8 @@ function mount() {
     const stored = (await browser.storage.local.get(LAST_AREA_KEY))[LAST_AREA_KEY] as (Rect & { viewportWidth: number }) | undefined;
     const r = stored && stored.viewportWidth === innerWidth ? stored : viewport();
     const t0 = performance.now();
-    deliver('repeat', crop(r), inRegion(r), t0, stored ? 'last area' : 'no last area, visible', findHeading(r));
+    deliver('repeat', crop(r), inRegion(r), t0, stored ? 'last area' : 'no last area, visible', r);
+    pill(true);
   }
 
   function shutter() {
@@ -565,6 +585,13 @@ function mount() {
       if (open || !latest || typing() || e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
       const k = e.key.toLowerCase();
       if (k === 'e') void send({ to: 'bg', type: 'open-capture', id: latest.dataset.id! });
+      else if ((k === '1' || k === '2') && latest.dataset.step) {
+        // Mark this flow step passed or failed; the thumbnail stays so you can see it took.
+        latest.querySelector<HTMLButtonElement>(`[data-t="${k === '1' ? 'pass' : 'fail'}"]`)?.click();
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       else if (k === 'l') void send({ to: 'bg', type: 'open-library' });
       else if (e.key === 'Escape') [...thumbs.children].forEach(dismiss);
       else return;
@@ -583,12 +610,13 @@ function mount() {
     setTimeout(() => el.remove(), 130);
   }
 
-  function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0) {
+  function thumb(dataUrl: string, id: string, copied: boolean, hidden = 0, step?: number) {
     while (thumbs.children.length >= MAX_THUMBS) thumbs.firstElementChild!.remove();
     const el = document.createElement('div');
     el.className = 'thumb';
     el.innerHTML = `<canvas></canvas>
-<p class="status${copied ? '' : ' fail'}"><b>${copied ? (hidden ? 'Copied.' : 'Copied. Paste anywhere.') : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
+<p class="status${copied ? '' : ' fail'}">${step ? `<span class="step">Step ${step}</span> ` : ''}<b>${copied ? (hidden || step ? 'Copied.' : 'Copied. Paste anywhere.') : 'Not copied.'}</b>${hidden ? ` ${hidden} secret${hidden === 1 ? '' : 's'} hidden.` : ''}</p>
+${step ? '<div class="marks"><button data-t="pass">✓ Passed <kbd>1</kbd></button><button data-t="fail">✗ Failed <kbd>2</kbd></button></div>' : ''}
 <div class="actions">
   <button data-t="copy">Copy</button><button data-t="edit">Edit <kbd>E</kbd></button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>
@@ -631,6 +659,14 @@ function mount() {
         status.innerHTML = '<b>Environment copied.</b>';
       }
       if (t === 'library') void send({ to: 'bg', type: 'open-library' });
+      if (t === 'pass' || t === 'fail') {
+        void send({ to: 'bg', type: 'flow-mark', outcome: t });
+        // Same mark again clears it (as in the pill).
+        const btn = el.querySelector(`[data-t="${t}"]`)!;
+        const on = !btn.classList.contains('on');
+        el.querySelectorAll('.marks button').forEach((b) => b.classList.remove('on'));
+        btn.classList.toggle('on', on);
+      }
       if (t === 'text') {
         // Reads the text now if background OCR hasn't reached this capture yet.
         status.innerHTML = '<b>Reading text…</b>';
@@ -647,6 +683,7 @@ function mount() {
     el.addEventListener('mouseenter', () => clearTimeout(timer));
     el.addEventListener('mouseleave', () => (timer = setTimeout(() => dismiss(el), THUMB_MS)));
     el.dataset.id = id;
+    if (step) el.dataset.step = String(step);
     thumbs.append(el);
   }
 
@@ -665,6 +702,7 @@ function mount() {
 
   async function fpPrepare(target: ScrollTarget): Promise<PageMetrics> {
     host.style.display = 'none';
+    pill(false);
     await twoFrames();
     const el = scrollerOf(target);
     active = { target: el === document.documentElement ? 'page' : 'box', el };
@@ -727,6 +765,7 @@ function mount() {
 
   function fpRestore() {
     unmaskPasswords();
+    pill(true);
     hiddenFixed.forEach(({ el, value, priority }) => el.style.setProperty('visibility', value, priority));
     hiddenFixed = [];
     setY(restoreY);
@@ -751,7 +790,10 @@ function mount() {
         return true;
       case 'prepare-capture':
         // Prism must never appear in its own captures, and shown passwords never in anyone's.
+        // A recording flow records any typing still in progress before the snapshot.
         close();
+        window.__prismFlowFlush?.();
+        pill(false);
         maskPasswords();
         thumbs.replaceChildren();
         twoFrames().then(() => sendResponse(true));

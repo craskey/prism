@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Acme · Sign in</title>
+<style>body{font:16px/1.6 system-ui;max-width:420px;margin:60px auto;padding:0 16px;background:#fff}label{display:block;margin-top:12px}input{font:inherit;width:100%;padding:8px;box-sizing:border-box}button{margin-top:16px;font:inherit;padding:8px 16px}[role=alert]{margin-top:12px;color:#b00020}</style></head>
+<body>
+<h1>Sign in</h1>
+<form id="f" aria-label="Sign in form">
+  <label>Email <input id="email" name="email" type="email" autocomplete="username"></label>
+  <label>Password <input id="password" name="password" type="password" autocomplete="current-password"></label>
+  <button id="go" type="submit">Log in</button>
+  <div id="err"></div>
+</form>
+<script>
+document.getElementById('f').addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (document.getElementById('password').value === 'correct horse') location.href = '/dashboard.html';
+  else document.getElementById('err').innerHTML = '<div role="alert">Wrong password. Try again.</div>';
+});
+</script>
+</body></html>

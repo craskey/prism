@@ -10,6 +10,22 @@
   let thumbs = $state<Record<string, string>>({});
   let blocked = $state(false); // Chrome doesn't let extensions capture this page
   let shortcut = $state(''); // the capture shortcut as you've set it, in Chrome's own notation
+  let flowKey = $state('');
+  let flow = $state<{ active: boolean; name?: string; steps?: number; allowed?: boolean }>({ active: false });
+
+  // A flow follows you across pages and sites, which needs access to websites. Chrome only lets
+  // that be granted from a click like this one, so the menu asks once.
+  async function startFlow() {
+    if (blocked) return;
+    if (!flow.allowed && !(await browser.permissions.request({ origins: ['<all_urls>'] }))) return;
+    await browser.runtime.sendMessage({ to: 'bg', type: 'flow-start' });
+    window.close();
+  }
+
+  async function stopFlow() {
+    await browser.runtime.sendMessage({ to: 'bg', type: 'flow-stop' });
+    window.close();
+  }
 
   async function capture(mode: 'area' | 'visible' | 'full') {
     if (blocked) return;
@@ -39,7 +55,10 @@
   }
 
   onMount(async () => {
-    shortcut = (await browser.commands.getAll()).find((c) => c.name === 'open-overlay')?.shortcut ?? '';
+    const commands = await browser.commands.getAll();
+    shortcut = commands.find((c) => c.name === 'open-overlay')?.shortcut ?? '';
+    flowKey = commands.find((c) => c.name === 'toggle-flow')?.shortcut ?? '';
+    flow = await browser.runtime.sendMessage({ to: 'bg', type: 'flow-status' });
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     blocked = !tab?.url || !/^(https?|file):/.test(tab.url);
     recent = (await listCaptures()).filter((c) => !c.deletedAt).slice(0, RECENT);
@@ -66,6 +85,22 @@
       Full page<kbd>F</kbd>
     </button>
     {#if blocked}<p class="note">Chrome doesn't let extensions capture this page. Try a regular website.</p>{/if}
+  </nav>
+
+  <nav aria-label="Flow">
+    {#if flow.active}
+      <div class="recording">
+        <i></i>
+        <span><strong>{flow.name || 'Flow'}</strong> <span class="muted">· {flow.steps} step{flow.steps === 1 ? '' : 's'}</span></span>
+        <button class="stop" onclick={stopFlow}>Stop</button>
+      </div>
+    {:else}
+      <button onclick={startFlow} disabled={blocked} title="Every capture becomes the next step, with what you clicked and typed in between">
+        <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="4" r="2" /><circle cx="12.5" cy="12" r="2" /><path d="M5.5 7.2 10.5 4.8M5.5 8.8l5 2.4" /></svg>
+        Start a flow{#if flowKey}<kbd>{flowKey}</kbd>{/if}
+      </button>
+      {#if !flow.allowed && !blocked}<p class="note">Flows follow you across pages, so Prism will ask once for access to websites. It only acts while a flow is recording.</p>{/if}
+    {/if}
   </nav>
 
   {#if recent.length}
@@ -110,6 +145,7 @@
     flex-direction: column;
     gap: 2px;
   }
+  nav + nav,
   nav + section,
   section + nav {
     border-top: 1px solid var(--line);
@@ -162,6 +198,42 @@
     stroke-linecap: round;
     stroke-linejoin: round;
     color: var(--muted);
+  }
+  .recording {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 4px 4px 4px 8px;
+  }
+  .recording i {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--rec);
+    animation: pulse 1s ease-in-out infinite alternate;
+  }
+  @keyframes pulse {
+    to {
+      opacity: 0.35;
+    }
+  }
+  .recording > span {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .recording strong {
+    font-weight: 600;
+  }
+  .muted {
+    color: var(--muted);
+  }
+  button.stop {
+    height: 28px;
+    padding: 0 12px;
+    background: var(--surface-2);
   }
   .note {
     margin: 4px 8px 2px;

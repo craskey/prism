@@ -2,6 +2,7 @@
 
 import type { CaptureMeta } from './captures';
 import type { Sensitive, SensitiveKind } from './redact';
+import type { FlowAction, Outcome } from './flows';
 
 export type Rect = { x: number; y: number; width: number; height: number };
 
@@ -33,10 +34,17 @@ export type ToBackground =
   | { to: 'bg'; type: 'open-library' }
   | { to: 'bg'; type: 'menu-capture'; mode: 'area' | 'visible' | 'full' } // from the toolbar menu
   | { to: 'bg'; type: 'download'; id: string; dataUrl: string } // thumbnail Save, named after the capture
+  // Flows (SPEC §7)
+  | { to: 'bg'; type: 'flow-hello' }
+  | { to: 'bg'; type: 'flow-event'; action: FlowAction }
+  | { to: 'bg'; type: 'flow-start' }
+  | { to: 'bg'; type: 'flow-stop' }
+  | { to: 'bg'; type: 'flow-mark'; outcome: Outcome }
+  | { to: 'bg'; type: 'flow-status' }
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
 
 // Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already hidden.
-export type Saved = { id: string; dataUrl: string; ms: number; hidden: number };
+export type Saved = { id: string; dataUrl: string; ms: number; hidden: number; flowStep?: number };
 
 // background → overlay (top frame)
 export type ToOverlay =

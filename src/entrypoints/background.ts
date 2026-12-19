@@ -1,11 +1,12 @@
 import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffscreen, ToOverlay } from '@/lib/messages';
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
-import { fileName, getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
+import { displayTitle, fileName, getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, setCaptureFlow, trashCapture, type CaptureMeta } from '@/lib/captures';
 import { saveImage } from '@/lib/download';
 import { applyAutoRedact } from '@/lib/redact-apply';
 import { toImage, type Sensitive } from '@/lib/redact';
 import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
+import { getFlow, putFlow, updateFlow, type Flow, type FlowAction } from '@/lib/flows';
 
 // captureVisibleTab is limited to 2 calls/second (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND).
 const CAPTURE_INTERVAL_MS = 510;
@@ -17,6 +18,11 @@ export default defineBackground(() => {
     if (!tab?.id) return;
     if (command === 'open-overlay') openOverlay(tab, Date.now());
     if (command === 'repeat-capture') repeatLastArea(tab);
+    if (command === 'toggle-flow') void toggleFlow(tab);
+  });
+  // A flow belongs to its tab; closing the tab ends it.
+  browser.tabs.onRemoved.addListener(async (tabId) => {
+    if ((await flowSession())?.tabId === tabId) await stopFlow();
   });
 
   // The Library has no default shortcut (Chrome allows 4; SPEC §15.2), so it lives on the icon's menu.
@@ -31,7 +37,7 @@ export default defineBackground(() => {
 
   // Automated test build only: lets the harness do what the shortcut would (no human to press it).
   if (import.meta.env.MODE === 'test') {
-    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store } });
+    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow } });
   }
 
   browser.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -51,7 +57,92 @@ async function store(blob: Blob, meta: CaptureMeta, sensitive: Sensitive[] = [])
   const { rendered, edit, hidden } = await applyAutoRedact(blob, sensitive);
   const capture = await saveCapture(blob, meta, { edit, sensitive, rendered });
   void indexCaptures([capture.id]);
-  return { capture, rendered, hidden };
+  const flowStep = await addFlowStep(capture.id, meta);
+  return { capture, rendered, hidden, flowStep };
+}
+
+// ── flows (SPEC §7) ──────────────────────────────────────────────────────────
+// While a flow records, a content script on every page logs what you do (only in the flow's tab);
+// each capture becomes the next step, carrying the actions since the step before.
+
+type FlowSession = { flowId: string; tabId: number; pending: FlowAction[] };
+const SESSION_KEY = 'flowSession';
+const SCRIPT_ID = 'prism-flow';
+const ALL_SITES = { origins: ['<all_urls>'] };
+
+const flowSession = async () => ((await browser.storage.session.get(SESSION_KEY))[SESSION_KEY] as FlowSession | undefined) ?? null;
+const setFlowSession = (s: FlowSession | null) => (s ? browser.storage.session.set({ [SESSION_KEY]: s }) : browser.storage.session.remove(SESSION_KEY));
+
+// Session changes run one at a time: events arrive in bursts (two fields typed, then a click), and
+// concurrent read-modify-write would drop some of them.
+let sessionQueue: Promise<unknown> = Promise.resolve();
+function changeSession<T>(fn: (s: FlowSession | null) => Promise<T>): Promise<T> {
+  const next = sessionQueue.then(async () => fn(await flowSession()));
+  sessionQueue = next.catch(() => {});
+  return next;
+}
+
+async function flowState() {
+  const s = await flowSession();
+  const f = s && (await getFlow(s.flowId));
+  if (!f) return { active: false as const };
+  return { active: true as const, name: f.name, steps: f.steps.length, last: f.steps.at(-1)?.outcome ?? null, flowId: f.id };
+}
+
+async function broadcastFlow() {
+  const s = await flowSession();
+  if (s) await browser.tabs.sendMessage(s.tabId, { type: 'flow-state', ...(await flowState()) }, { frameId: 0 }).catch(() => {});
+}
+
+async function startFlow(tab: Browser.tabs.Tab): Promise<{ ok: boolean; needsPermission?: boolean }> {
+  return changeSession(async (cur) => (cur ? { ok: true } : beginFlow(tab)));
+}
+
+async function beginFlow(tab: Browser.tabs.Tab): Promise<{ ok: boolean; needsPermission?: boolean }> {
+  if (!(await browser.permissions.contains(ALL_SITES))) return { ok: false, needsPermission: true };
+  const flow: Flow = { id: crypto.randomUUID(), name: '', createdAt: Date.now(), startUrl: tab.url ?? '', steps: [] };
+  await putFlow(flow);
+  await setFlowSession({ flowId: flow.id, tabId: tab.id!, pending: [] });
+  await browser.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] }).catch(() => {});
+  await browser.scripting.registerContentScripts([{ id: SCRIPT_ID, js: ['flow.js'], matches: ['<all_urls>'], runAt: 'document_idle', persistAcrossSessions: false }]);
+  await browser.scripting.executeScript({ target: { tabId: tab.id! }, files: ['/flow.js'] }).catch(() => {});
+  return { ok: true };
+}
+
+async function stopFlow() {
+  const s = await changeSession(async (cur) => {
+    if (cur) await setFlowSession(null);
+    return cur;
+  });
+  if (!s) return;
+  await browser.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] }).catch(() => {});
+  await browser.tabs.sendMessage(s.tabId, { type: 'flow-ended' }, { frameId: 0 }).catch(() => {});
+  const f = await getFlow(s.flowId);
+  if (f && !f.steps.length) await putFlow({ ...f, deletedAt: Date.now() }); // nothing captured: nothing to keep
+}
+
+async function toggleFlow(tab: Browser.tabs.Tab) {
+  if (await flowSession()) return stopFlow();
+  const r = await startFlow(tab);
+  // The shortcut can't ask for permission itself; the toolbar menu can, so open it.
+  if (r.needsPermission) await browser.action.openPopup().catch(() => {});
+}
+
+// Inside the session queue, so a ✓/✗ or another step can't interleave with this one.
+const addFlowStep = (captureId: string, meta: CaptureMeta) => changeSession((s) => (s ? appendStep(s, captureId, meta) : Promise.resolve(undefined)));
+
+async function appendStep(s: FlowSession, captureId: string, meta: CaptureMeta): Promise<number> {
+  await setFlowSession({ ...s, pending: [] });
+  let n = 0;
+  const capture = await getCapture(captureId);
+  await updateFlow(s.flowId, (f) => {
+    const steps = [...f.steps, { captureId, actions: s.pending, url: meta.url, at: Date.now(), ...(meta.alert && { suggested: 'fail' as const, hint: meta.alert }) }];
+    n = steps.length;
+    return { ...f, steps, name: f.name || (capture ? displayTitle(capture) : 'Flow') };
+  });
+  if (capture) await setCaptureFlow(captureId, s.flowId);
+  await broadcastFlow();
+  return n;
 }
 
 async function indexCaptures(ids?: string[]) {
@@ -113,8 +204,8 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return;
     }
     case 'save': {
-      const { capture, rendered, hidden } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive);
-      return { id: capture.id, dataUrl: hidden ? await blobToDataUrl(rendered) : msg.dataUrl, ms: 0, hidden } satisfies Saved;
+      const { capture, rendered, hidden, flowStep } = await store(await dataUrlToBlob(msg.dataUrl), msg.meta, msg.sensitive);
+      return { id: capture.id, dataUrl: hidden ? await blobToDataUrl(rendered) : msg.dataUrl, ms: 0, hidden, flowStep } satisfies Saved;
     }
     case 'capture-visible':
       return captureVisible(tab.windowId!);
@@ -130,6 +221,29 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return trashCapture(msg.id);
     case 'index':
       return indexCaptures();
+    case 'flow-hello': {
+      const s = await flowSession();
+      return s && sender.tab?.id === s.tabId ? flowState() : { active: false };
+    }
+    case 'flow-event':
+      return changeSession(async (s) => {
+        if (s && sender.tab?.id === s.tabId) await setFlowSession({ ...s, pending: [...s.pending, msg.action].slice(-500) });
+      });
+    case 'flow-start': {
+      const [active] = await browser.tabs.query({ active: true, currentWindow: true });
+      return active ? startFlow(active) : { ok: false };
+    }
+    case 'flow-stop':
+      return stopFlow();
+    case 'flow-mark':
+      return changeSession(async (s) => {
+        if (!s) return;
+        // Pressing the same mark again clears it.
+        await updateFlow(s.flowId, (f) => ({ ...f, steps: f.steps.map((st, i) => (i === f.steps.length - 1 ? { ...st, outcome: st.outcome === msg.outcome ? undefined : msg.outcome } : st)) }));
+        await broadcastFlow();
+      });
+    case 'flow-status':
+      return { ...(await flowState()), allowed: await browser.permissions.contains(ALL_SITES) };
     case 'download': {
       const c = await getCapture(msg.id);
       return saveImage(msg.dataUrl, c ? fileName(c) : 'Prism capture.png');
@@ -182,8 +296,8 @@ async function fullPage(tab: Browser.tabs.Tab, meta: CaptureMeta, target: Scroll
   }
   const { blob, scale, m } = result;
   const sensitive = toImage(m.found, { x: 0, y: 0, width: m.clip.width, height: m.scrollHeight }, scale);
-  const { capture, rendered, hidden } = await store(blob, { ...meta, scale }, sensitive);
-  return { id: capture.id, dataUrl: await blobToDataUrl(rendered), ms: Math.round(performance.now() - t0), hidden };
+  const { capture, rendered, hidden, flowStep } = await store(blob, { ...meta, scale }, sensitive);
+  return { id: capture.id, dataUrl: await blobToDataUrl(rendered), ms: Math.round(performance.now() - t0), hidden, flowStep };
 }
 
 async function fullPageA(tab: Browser.tabs.Tab, target: ScrollTarget): Promise<{ blob: Blob; scale: number; m: PageMetrics }> {
