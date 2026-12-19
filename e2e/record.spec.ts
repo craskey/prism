@@ -126,6 +126,12 @@ test('camera bubble and mic: bubble on the page (and after a page load), voice m
   const bubbleFrame = () => page.frames().find((f) => f.url().endsWith('/bubble.html'));
   await expect.poll(async () => bubbleFrame()?.evaluate(() => (document.querySelector('video') as HTMLVideoElement).videoWidth > 0 && document.querySelector('p')!.hidden), { timeout: 5000 }).toBe(true);
 
+  // The camera drops mid-recording: the bubble reconnects by itself and logs it.
+  const tDrop = Date.now();
+  await bubbleFrame()!.evaluate(() => ((document.querySelector('video') as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!.stop());
+  await expect.poll(async () => (await prism.log()).some((e) => e.spike === 'record' && e.at > tDrop && e.detail.includes('camera reconnected')), { timeout: 6000 }).toBe(true);
+  await expect.poll(() => bubbleFrame()?.evaluate(() => ((document.querySelector('video') as HTMLVideoElement).srcObject as MediaStream).getVideoTracks()[0]!.readyState)).toBe('live');
+
   // A page load: the bubble comes back on the new page.
   await page.goto(`${PARENT}/login.html`);
   await expect(page.locator('prism-bubble')).toHaveCount(1);
