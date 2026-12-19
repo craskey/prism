@@ -119,7 +119,10 @@ async function stopFlow() {
   await browser.tabs.sendMessage(s.tabId, { type: 'flow-ended' }, { frameId: 0 }).catch(() => {});
   const f = await getFlow(s.flowId);
   if (f && !f.steps.length) await putFlow({ ...f, deletedAt: Date.now() }); // nothing captured: nothing to keep
+  else if (f) await openFlow(f.id); // see what you recorded
 }
+
+const openFlow = (id: string) => browser.tabs.create({ url: browser.runtime.getURL(`/flow-view.html#${id}`) });
 
 async function toggleFlow(tab: Browser.tabs.Tab) {
   if (await flowSession()) return stopFlow();
@@ -242,6 +245,8 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
         await updateFlow(s.flowId, (f) => ({ ...f, steps: f.steps.map((st, i) => (i === f.steps.length - 1 ? { ...st, outcome: st.outcome === msg.outcome ? undefined : msg.outcome } : st)) }));
         await broadcastFlow();
       });
+    case 'open-flow':
+      return openFlow(msg.id);
     case 'flow-status':
       return { ...(await flowState()), allowed: await browser.permissions.contains(ALL_SITES) };
     case 'download': {

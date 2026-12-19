@@ -91,3 +91,57 @@ test('stopping a flow with no steps leaves nothing behind', async ({ page, prism
   const flows = await readFlows(prism);
   expect(flows.every((f: any) => f.deletedAt)).toBe(true);
 });
+
+test('stopping a flow opens its page: captions, marks, copy steps, and it lists in the Library', async ({ page, prism, context }) => {
+  await page.goto(LOGIN);
+  await prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    await (globalThis as any).__prismTest.startFlow(tab);
+  }, LOGIN);
+  await capture(page, prism);
+  await page.locator('#email').fill('jane@acme.com');
+  await page.locator('#password').fill('hunter2');
+  await page.locator('#go').click();
+  await expect(page.getByRole('alert')).toBeVisible();
+  await capture(page, prism);
+
+  const flowPage = context.waitForEvent('page');
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopFlow());
+  const fp = await flowPage;
+  expect(fp.url()).toContain('/flow-view.html#');
+  await expect(fp.getByRole('button', { name: 'Sign in' })).toBeVisible(); // the name, click to rename
+  const steps = fp.locator('li.step');
+  await expect(steps).toHaveCount(2);
+  await expect(steps.nth(1)).toContainText('Typed into Email (hidden) · Typed into Password (hidden) · Clicked Log in');
+  await expect(steps.nth(1)).toContainText('Suggested: “Wrong password. Try again.”');
+
+  // Confirm the suggestion; the header counts it.
+  await steps.nth(1).getByRole('button', { name: 'Failed' }).click();
+  await expect(fp.getByText('✗ 1 failed')).toBeVisible();
+
+  // Copy steps → Markdown for an issue.
+  await fp.getByRole('button', { name: /Copy steps/ }).click();
+  await expect(fp.getByRole('status')).toHaveText('Copied the steps. Paste into an issue or a doc.');
+  await page.bringToFront();
+  const md = await page.evaluate(() => navigator.clipboard.readText());
+  expect(md).toBe('## Sign in\n\n1. Went to **/login.html**\n2. ✗ Typed into **Email** (hidden) · Typed into **Password** (hidden) · Clicked **Log in** — Wrong password. Try again.\n');
+
+  // Copy image → one tall picture of the flow.
+  await fp.bringToFront();
+  await fp.getByRole('button', { name: /Copy image/ }).click();
+  await expect(fp.getByRole('status')).toHaveText('Copied the whole flow as one image.');
+  await page.bringToFront();
+  const size = await page.evaluate(async () => {
+    const bmp = await createImageBitmap(await (await navigator.clipboard.read())[0]!.getType('image/png'));
+    return [bmp.width, bmp.height];
+  });
+  expect(size[0]).toBe(1200);
+  expect(size[1]).toBeGreaterThan(1000); // two screenshots stacked with captions
+
+  // The Library lists it under Flows.
+  const lib = await context.newPage();
+  await lib.goto(`chrome-extension://${new URL(prism.sw.url()).host}/library.html`);
+  await lib.getByRole('button', { name: /^Flows/ }).click();
+  await expect(lib.getByRole('button', { name: 'Sign in' })).toBeVisible();
+  await expect(lib.getByText('2 steps · ✗ 1')).toBeVisible();
+});

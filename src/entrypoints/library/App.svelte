@@ -17,10 +17,11 @@
   } from '@/lib/captures';
   import { exportPng, type Doc } from '@/editor/doc';
   import { cleanFolder, forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
+  import { listFlows, putFlow, type Flow } from '@/lib/flows';
   import { saveImage } from '@/lib/download';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
-  type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
+  type View = { kind: 'all' } | { kind: 'flows' } | { kind: 'site'; domain: string } | { kind: 'trash' };
 
   let captures = $state<Capture[]>([]);
   let loaded = $state(false);
@@ -127,9 +128,21 @@
   const selectedIndex = $derived(ordered.findIndex((c) => c.id === selectedId));
   const preview = $derived(captures.find((c) => c.id === previewId) ?? null);
 
+  let flows = $state<Flow[]>([]);
+
   async function refresh() {
     captures = await listCaptures();
+    flows = (await listFlows()).filter((f) => !f.deletedAt && f.steps.length);
     loaded = true;
+  }
+
+  const captureById = $derived(new Map(captures.map((c) => [c.id, c])));
+  const openFlow = (f: Flow) => browser.runtime.sendMessage({ to: 'bg', type: 'open-flow', id: f.id });
+  async function deleteFlow(f: Flow) {
+    // The flow goes; its captures stay in your Library.
+    await putFlow({ ...$state.snapshot(f), deletedAt: Date.now() } as Flow);
+    await refresh();
+    flash('Flow deleted. Its captures are still here.');
   }
 
   // ── actions ────────────────────────────────────────────────────────────────
@@ -374,6 +387,11 @@
       return;
     }
     if (renamingId) return; // the name field handles its own keys
+    // Capture keys (J, ⌫, ⌘C…) mustn't act on captures that aren't on screen.
+    if (view.kind === 'flows') {
+      if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) return void (e.preventDefault(), searchEl?.focus());
+      return;
+    }
     const c = ordered[selectedIndex];
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key === 's' && c && view.kind !== 'trash') return void (e.preventDefault(), save(c));
@@ -458,6 +476,10 @@
         <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
         All captures <span class="count">{live.length}</span>
       </button>
+      <button class:on={view.kind === 'flows'} onclick={() => setView({ kind: 'flows' })}>
+        <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="4" r="2" /><circle cx="12.5" cy="12" r="2" /><path d="M5.5 7.2 10.5 4.8M5.5 8.8l5 2.4" /></svg>
+        Flows <span class="count">{flows.length}</span>
+      </button>
       {#if sites.length}
         <h2>Sites</h2>
         {#each sites as s (s.domain)}
@@ -517,7 +539,7 @@
     <header>
       <label class="search">
         <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
-        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
+        <input bind:this={searchEl} bind:value={query} oninput={() => ((selectedId = null), view.kind === 'flows' && setView({ kind: 'all' }))} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
         <kbd>/</kbd>
       </label>
       {#if view.kind === 'all' && !query.trim()}
@@ -541,6 +563,43 @@
 
     {#if !loaded}
       <div></div>
+    {:else if view.kind === 'flows'}
+      {#if !flows.length}
+        <div class="empty">
+          <p><strong>No flows yet.</strong></p>
+          <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Every capture becomes the next step.</p>
+        </div>
+      {:else}
+        <div class="list">
+          <div class="grid flows">
+            {#each flows as f, i (f.id)}
+              {@const ok = f.steps.filter((s) => s.outcome === 'pass').length}
+              {@const bad = f.steps.filter((s) => s.outcome === 'fail').length}
+              <div class="card flow" style="--i:{Math.min(i, 10)}" role="button" tabindex="0" onclick={() => openFlow(f)} onkeydown={(e) => e.key === 'Enter' && openFlow(f)} aria-label={f.name}>
+                <div class="strip">
+                  {#each f.steps.slice(0, 3) as s (s.captureId)}
+                    {@const c = captureById.get(s.captureId)}
+                    <div class="frame" class:pass={s.outcome === 'pass'} class:fail={s.outcome === 'fail'}>
+                      {#if c}<img src={thumbUrl(c)} alt="" loading="lazy" />{/if}
+                    </div>
+                  {/each}
+                  {#if f.steps.length > 3}<div class="frame more">+{f.steps.length - 3}</div>{/if}
+                  <div class="hover">
+                    <button onclick={(e) => (e.stopPropagation(), deleteFlow(f))}>Delete</button>
+                  </div>
+                </div>
+                <div class="meta">
+                  <strong>{f.name || 'Flow'}</strong>
+                  <span class="muted">
+                    <span class="name">{f.steps.length} step{f.steps.length === 1 ? '' : 's'}{ok ? ` · ✓ ${ok}` : ''}{bad ? ` · ✗ ${bad}` : ''}</span>
+                    <span class="age">{age(f.createdAt)}</span>
+                  </span>
+                </div>
+              </div>
+            {/each}
+          </div>
+        </div>
+      {/if}
     {:else if !shown.length}
       <div class="empty">
         {#if query}
@@ -1042,6 +1101,59 @@
     object-fit: cover;
     object-position: top;
     display: block;
+  }
+  .flow {
+    cursor: pointer;
+  }
+  .strip {
+    position: relative;
+    display: flex;
+    gap: 6px;
+    aspect-ratio: 16 / 10;
+    padding: 10px;
+    border-radius: 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    box-sizing: border-box;
+    transition: border-color var(--fast) var(--ease);
+  }
+  .flow:hover .strip,
+  .flow:focus-visible .strip {
+    border-color: var(--signal);
+  }
+  .flow:focus-visible {
+    outline: none;
+  }
+  .strip .frame {
+    flex: 1;
+    min-width: 0;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--surface);
+    border-bottom: 3px solid transparent;
+  }
+  .strip .frame.pass {
+    border-bottom-color: var(--pass);
+  }
+  .strip .frame.fail {
+    border-bottom-color: var(--fail);
+  }
+  .strip .frame img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: left top; /* narrow frames: show where each page starts */
+  }
+  .strip .frame.more {
+    flex: 0 0 44px;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .flow:hover .hover {
+    opacity: 1;
+    transform: none;
   }
   .thumb.fit {
     background:

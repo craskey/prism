@@ -41,6 +41,7 @@ export type ToBackground =
   | { to: 'bg'; type: 'flow-stop' }
   | { to: 'bg'; type: 'flow-mark'; outcome: Outcome }
   | { to: 'bg'; type: 'flow-status' }
+  | { to: 'bg'; type: 'open-flow'; id: string }
   | { to: 'bg'; type: 'ocr-now'; id: string }; // reply: { text, lines }
 
 // Reply to 'save' and 'full-page'. `dataUrl` is what to copy: secrets already hidden.
