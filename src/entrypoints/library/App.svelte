@@ -16,18 +16,20 @@
     type Capture,
   } from '@/lib/captures';
   import { exportPng, type Doc } from '@/editor/doc';
+  import { flowHtml, flowMarkdown, stitchFlow } from '@/lib/flow-export';
   import { cleanFolder, forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
   import { listFlows, putFlow, type Flow } from '@/lib/flows';
   import { saveImage } from '@/lib/download';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
-  type View = { kind: 'all' } | { kind: 'flows' } | { kind: 'site'; domain: string } | { kind: 'trash' };
+  type View = { kind: 'all' } | { kind: 'shots' } | { kind: 'flows' } | { kind: 'site'; domain: string } | { kind: 'trash' };
 
   let captures = $state<Capture[]>([]);
   let loaded = $state(false);
   let view = $state<View>({ kind: 'all' });
   let query = $state('');
   let selectedId = $state<string | null>(null);
+  let flows = $state<Flow[]>([]);
   let previewId = $state<string | null>(null);
   let previewUrl = $state('');
   let confirmDeleteId = $state<string | null>(null);
@@ -49,12 +51,29 @@
   }
 
   const live = $derived(captures.filter((c) => !c.deletedAt));
+
+  // A flow is one card. Its steps fold into the first of them on screen, which stands for the whole
+  // flow, so a site or a search that matches any step shows the flow. Trash lists captures one by one.
+  const flowById = $derived(new Map(flows.map((f) => [f.id, f])));
+  const flowOf = (c: Capture) => (c.flowId && !c.deletedAt ? flowById.get(c.flowId) : undefined);
+  function fold(list: Capture[]) {
+    const seen = new Set<string>();
+    return list.filter((c) => {
+      const f = flowOf(c);
+      if (!f) return true;
+      if (seen.has(f.id)) return false;
+      seen.add(f.id);
+      return true;
+    });
+  }
+  const cards = $derived(fold(live));
+  const shotCount = $derived(cards.filter((c) => !flowOf(c)).length);
   const trash = $derived(captures.filter((c) => c.deletedAt));
   const reading = $derived(live.filter((c) => !c.ocrLines).length);
 
   const sites = $derived.by(() => {
     const m = new Map<string, { domain: string; url: string; count: number }>();
-    for (const c of live) {
+    for (const c of cards) {
       if (!c.domain) continue;
       const s = m.get(c.domain) ?? { domain: c.domain, url: c.url, count: 0 };
       s.count++;
@@ -69,18 +88,24 @@
       // Fuzzy only for longer words: "hover" must not match "over", but OCR typos in long words should.
       searchOptions: { prefix: true, fuzzy: (term) => (term.length > 5 ? 0.2 : false), boost: { title: 3, domain: 2 }, combineWith: 'AND' },
     });
-    ms.addAll(captures.map((c) => ({ id: c.id, title: displayTitle(c), domain: c.domain, url: c.url, text: c.ocrText ?? '' })));
+    ms.addAll(captures.map((c) => ({ id: c.id, title: `${displayTitle(c)} ${flowOf(c)?.name ?? ''}`, domain: c.domain, url: c.url, text: c.ocrText ?? '' })));
     return ms;
   });
 
   const shown = $derived.by(() => {
-    let list = view.kind === 'trash' ? trash : view.kind === 'site' ? live.filter((c) => c.domain === (view as { domain: string }).domain) : live;
+    const v = view;
+    let list =
+      v.kind === 'trash' ? trash
+      : v.kind === 'site' ? live.filter((c) => c.domain === v.domain)
+      : v.kind === 'shots' ? live.filter((c) => !flowOf(c))
+      : v.kind === 'flows' ? live.filter((c) => flowOf(c))
+      : live;
     const q = query.trim();
     if (q) {
       const ranked = new Map(search.search(q).map((r, i) => [r.id as string, i]));
       list = list.filter((c) => ranked.has(c.id)).sort((a, b) => ranked.get(a.id)! - ranked.get(b.id)!);
     }
-    return list;
+    return v.kind === 'trash' ? list : fold(list);
   });
 
   // Switching views or searching starts the selection over. Done here, synchronously, so a quick
@@ -128,8 +153,6 @@
   const selectedIndex = $derived(ordered.findIndex((c) => c.id === selectedId));
   const preview = $derived(captures.find((c) => c.id === previewId) ?? null);
 
-  let flows = $state<Flow[]>([]);
-
   async function refresh() {
     captures = await listCaptures();
     flows = (await listFlows()).filter((f) => !f.deletedAt && f.steps.length);
@@ -139,10 +162,29 @@
   const captureById = $derived(new Map(captures.map((c) => [c.id, c])));
   const openFlow = (f: Flow) => browser.runtime.sendMessage({ to: 'bg', type: 'open-flow', id: f.id });
   async function deleteFlow(f: Flow) {
-    // The flow goes; its captures stay in your Library.
+    // The flow and its steps go to Trash together.
     await putFlow({ ...$state.snapshot(f), deletedAt: Date.now() } as Flow);
+    for (const s of f.steps) await trashCapture(s.captureId);
     await refresh();
-    flash('Flow deleted. Its captures are still here.');
+    flash('Flow moved to Trash.');
+  }
+  async function copyFlow(f: Flow) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': stitchFlow($state.snapshot(f) as Flow, captureById) })]);
+      flash('Copied the whole flow as one image.');
+    } catch (e) {
+      flash(`Not copied: ${String(e)}`);
+    }
+  }
+  async function copyFlowSteps(f: Flow) {
+    const snap = $state.snapshot(f) as Flow;
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        'text/plain': new Blob([flowMarkdown(snap)], { type: 'text/plain' }),
+        'text/html': new Blob([flowHtml(snap)], { type: 'text/html' }),
+      }),
+    ]);
+    flash('Copied the steps.');
   }
 
   // ── actions ────────────────────────────────────────────────────────────────
@@ -387,13 +429,18 @@
       return;
     }
     if (renamingId) return; // the name field handles its own keys
-    // Capture keys (J, ⌫, ⌘C…) mustn't act on captures that aren't on screen.
-    if (view.kind === 'flows') {
-      if (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) return void (e.preventDefault(), searchEl?.focus());
-      return;
-    }
     const c = ordered[selectedIndex];
     const mod = e.metaKey || e.ctrlKey;
+    // On a flow card: Enter / Space opens it, ⌘C copies it as one image, ⇧⌘C as steps, ⌫ deletes it.
+    const f = c && flowOf(c);
+    if (f) {
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'c') return void (e.preventDefault(), copyFlowSteps(f));
+      if (mod && e.key === 'c') return void (e.preventDefault(), copyFlow(f));
+      if (!mod && [' ', 'e', 'Enter'].includes(e.key)) return void (e.preventDefault(), openFlow(f));
+      if (!mod && (e.key === 'Backspace' || e.key === 'Delete')) return void deleteFlow(f);
+      if (!mod && e.key === 'r') return void e.preventDefault(); // renamed on its own page
+      if (mod && e.key === 's') return void e.preventDefault();
+    }
     if (mod && e.key === 's' && c && view.kind !== 'trash') return void (e.preventDefault(), save(c));
     if (e.key === '/' || (mod && e.key === 'k')) return void (e.preventDefault(), searchEl?.focus());
     if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && c) return void (e.preventDefault(), copyText(c));
@@ -474,7 +521,11 @@
     <nav aria-label="Library">
       <button class:on={view.kind === 'all'} onclick={() => setView({ kind: 'all' })}>
         <svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="9" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /></svg>
-        All captures <span class="count">{live.length}</span>
+        All captures <span class="count">{cards.length}</span>
+      </button>
+      <button class:on={view.kind === 'shots'} onclick={() => setView({ kind: 'shots' })}>
+        <svg viewBox="0 0 16 16"><rect x="1.5" y="3" width="13" height="10" rx="1.5" /><circle cx="5.5" cy="6.5" r="1.2" /><path d="m2 12 4-3.5 3 2.5 2-1.5 3.5 2.5" /></svg>
+        Shots <span class="count">{shotCount}</span>
       </button>
       <button class:on={view.kind === 'flows'} onclick={() => setView({ kind: 'flows' })}>
         <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="4" r="2" /><circle cx="12.5" cy="12" r="2" /><path d="M5.5 7.2 10.5 4.8M5.5 8.8l5 2.4" /></svg>
@@ -539,7 +590,7 @@
     <header>
       <label class="search">
         <svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5" /><path d="M10.5 10.5L14 14" /></svg>
-        <input bind:this={searchEl} bind:value={query} oninput={() => ((selectedId = null), view.kind === 'flows' && setView({ kind: 'all' }))} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
+        <input bind:this={searchEl} bind:value={query} oninput={() => (selectedId = null)} type="search" placeholder="Search text in captures, titles, sites…" aria-label="Search captures" />
         <kbd>/</kbd>
       </label>
       {#if view.kind === 'all' && !query.trim()}
@@ -563,41 +614,6 @@
 
     {#if !loaded}
       <div></div>
-    {:else if view.kind === 'flows'}
-      {#if !flows.length}
-        <div class="empty">
-          <p><strong>No flows yet.</strong></p>
-          <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Every capture becomes the next step.</p>
-        </div>
-      {:else}
-        <div class="list">
-          <div class="grid flows">
-            {#each flows as f, i (f.id)}
-              <div class="card flow" style="--i:{Math.min(i, 10)}" role="button" tabindex="0" onclick={() => openFlow(f)} onkeydown={(e) => e.key === 'Enter' && openFlow(f)} aria-label={f.name}>
-                <div class="strip">
-                  {#each f.steps.slice(0, 3) as s (s.captureId)}
-                    {@const c = captureById.get(s.captureId)}
-                    <div class="frame">
-                      {#if c}<img src={thumbUrl(c)} alt="" loading="lazy" />{/if}
-                    </div>
-                  {/each}
-                  {#if f.steps.length > 3}<div class="frame more">+{f.steps.length - 3}</div>{/if}
-                  <div class="hover">
-                    <button onclick={(e) => (e.stopPropagation(), deleteFlow(f))}>Delete</button>
-                  </div>
-                </div>
-                <div class="meta">
-                  <strong>{f.name || 'Flow'}</strong>
-                  <span class="muted">
-                    <span class="name">{f.steps.length} step{f.steps.length === 1 ? '' : 's'}</span>
-                    <span class="age">{age(f.createdAt)}</span>
-                  </span>
-                </div>
-              </div>
-            {/each}
-          </div>
-        </div>
-      {/if}
     {:else if !shown.length}
       <div class="empty">
         {#if query}
@@ -605,6 +621,9 @@
           <p class="muted">Search looks at titles, sites and the text inside your captures.</p>
         {:else if view.kind === 'trash'}
           <p><strong>Trash is empty.</strong></p>
+        {:else if view.kind === 'flows'}
+          <p><strong>No flows yet.</strong></p>
+          <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Each <strong>+ Step</strong> adds the page as it is.</p>
         {:else}
           <p><strong>No captures yet.</strong></p>
           <p class="muted">Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> on any page, or paste an image here (<kbd>⌘V</kbd>).</p>
@@ -616,19 +635,42 @@
         {#if g.label}<h3 class="group">{g.label} <span class="count">{g.items.length}</span></h3>{/if}
         <div class="grid">
         {#each g.items as c, i (c.id)}
+          {@const f = flowOf(c)}
           <div
             style="--i:{Math.min(i, 10)}"
             class="card"
             class:selected={c.id === selectedId}
             data-id={c.id}
             onclick={() => (selectedId = c.id)}
-            ondblclick={() => (view.kind === 'trash' ? openPreview(c) : edit(c))}
+            ondblclick={() => (f ? openFlow(f) : view.kind === 'trash' ? openPreview(c) : edit(c))}
             onkeydown={() => {}}
             role="option"
             aria-selected={c.id === selectedId}
             tabindex="-1"
-            aria-label={displayTitle(c)}
+            aria-label={f ? `Flow: ${f.name || 'Flow'}` : displayTitle(c)}
           >
+            {#if f}
+            <!-- A flow: a deck of its steps, the first one on top. -->
+            {@const first = captureById.get(f.steps[0]!.captureId)}
+            <div class="thumb deck">
+              <i class="back b2"></i><i class="back b1"></i>
+              <div class="front">{#if first}<img src={thumbUrl(first)} alt="" loading="lazy" decoding="async" />{/if}</div>
+              <span class="kind">Flow · {f.steps.length} step{f.steps.length === 1 ? '' : 's'}</span>
+              <div class="hover">
+                <button onclick={(e) => (e.stopPropagation(), copyFlow(f))} title="The whole flow as one image (⌘C)">Copy</button>
+                <button onclick={(e) => (e.stopPropagation(), openFlow(f))}>Open</button>
+                <button onclick={(e) => (e.stopPropagation(), deleteFlow(f))}>Delete</button>
+              </div>
+            </div>
+            <div class="meta">
+              <strong title={f.name}>{f.name || 'Flow'}</strong>
+              <span class="muted">
+                <img class="fav" src={favicon(c.url)} alt="" width="14" height="14" />
+                <span class="name">{c.domain || 'page'}</span>
+                <span class="age">{age(f.createdAt)}</span>
+              </span>
+            </div>
+            {:else}
             <!-- Page-sized captures fill the card from the top; small ones (elements, areas) sit whole inside it. -->
             <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed'].includes(c.kind)}>
               <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
@@ -674,6 +716,7 @@
                 <span class="age">{view.kind === 'trash' ? `${daysLeft(c)} days left` : age(c.createdAt)}</span>
               </span>
             </div>
+            {/if}
           </div>
         {/each}
         </div>
@@ -1100,51 +1143,34 @@
     object-position: top;
     display: block;
   }
-  .flow {
-    cursor: pointer;
-  }
-  .strip {
-    position: relative;
-    display: flex;
-    gap: 6px;
-    aspect-ratio: 16 / 10;
-    padding: 10px;
-    border-radius: 10px;
-    background: var(--surface-2);
-    border: 1px solid var(--line);
-    box-sizing: border-box;
-    transition: border-color var(--fast) var(--ease);
-  }
-  .flow:hover .strip,
-  .flow:focus-visible .strip {
-    border-color: var(--signal);
-  }
-  .flow:focus-visible {
-    outline: none;
-  }
-  .strip .frame {
-    flex: 1;
-    min-width: 0;
-    border-radius: 6px;
-    overflow: hidden;
+  /* A flow card: a deck of its steps, the first on top, two card edges behind. */
+  .thumb.deck .back,
+  .thumb.deck .front {
+    position: absolute;
+    border-radius: 6px 6px 0 0;
     background: var(--surface);
+    box-shadow: 0 0 0 1px var(--line);
   }
-  .strip .frame img {
+  .thumb.deck .b2 {
+    inset: 8px 40px 0;
+    opacity: 0.5;
+  }
+  .thumb.deck .b1 {
+    inset: 15px 26px 0;
+    opacity: 0.8;
+  }
+  .thumb.deck .front {
+    inset: 22px 12px 0;
+    overflow: hidden;
+    box-shadow:
+      0 0 0 1px var(--line),
+      0 -2px 8px rgba(0, 0, 0, 0.06);
+  }
+  .thumb.deck .front img {
     width: 100%;
     height: 100%;
     object-fit: cover;
-    object-position: left top; /* narrow frames: show where each page starts */
-  }
-  .strip .frame.more {
-    flex: 0 0 44px;
-    display: grid;
-    place-items: center;
-    color: var(--muted);
-    font-weight: 600;
-  }
-  .flow:hover .hover {
-    opacity: 1;
-    transform: none;
+    object-position: center top;
   }
   .thumb.fit {
     background:

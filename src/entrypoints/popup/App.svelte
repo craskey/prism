@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { displayTitle, listCaptures, type Capture } from '@/lib/captures';
+  import { listFlows } from '@/lib/flows';
 
   // The toolbar menu. The keyboard shortcut still captures directly; this is for mouse users and
   // for getting back to recent captures and the Library.
@@ -67,7 +68,9 @@
     flow = await browser.runtime.sendMessage({ to: 'bg', type: 'flow-status' });
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
     blocked = !tab?.url || !/^(https?|file):/.test(tab.url);
-    recent = (await listCaptures()).filter((c) => !c.deletedAt).slice(0, RECENT);
+    // Screenshots only; flow steps belong to their flow.
+    const inFlow = new Set((await listFlows()).filter((f) => !f.deletedAt).flatMap((f) => f.steps.map((s) => s.captureId)));
+    recent = (await listCaptures()).filter((c) => !c.deletedAt && !inFlow.has(c.id)).slice(0, RECENT);
     thumbs = Object.fromEntries(recent.map((c) => [c.id, URL.createObjectURL(c.thumb ?? c.blob)]));
   });
 </script>
