@@ -89,11 +89,6 @@ async function handle(msg: ToOffscreen) {
       return { id: await recorder.stop(msg.keep) };
     case 'rec-state':
       return recorder.state();
-    case 'media-state': {
-      // Prism's own camera / mic permission (extension pages share it).
-      const q = (name: string) => navigator.permissions.query({ name: name as PermissionName }).then((p) => p.state, () => 'prompt');
-      return { camera: await q('camera'), mic: await q('microphone') };
-    }
     case 'ocr':
       for (const id of msg.ids) if (!queue.includes(id)) queue.push(id);
       void drain();

@@ -19,18 +19,14 @@
   let rec = $state<{ elapsed: number; paused: boolean } | null>(null);
   const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-  // Camera bubble and voice-over, remembered. Chrome asks for them once, on a Prism page.
+  // Camera bubble and voice-over: just settings, remembered. Chrome asks for them on the page you
+  // record, when you press Record.
   let camera = $state(false);
   let mic = $state(false);
-  const allowed = (name: 'camera' | 'microphone') =>
-    navigator.permissions.query({ name: name as PermissionName }).then((p) => p.state === 'granted', () => false);
-  async function toggleMedia(which: 'camera' | 'mic') {
-    const on = which === 'camera' ? (camera = !camera) : (mic = !mic);
-    await setPrefs({ recCamera: camera, recMic: mic });
-    // Off is just off. On asks for that one device, and only if Prism isn't allowed it yet.
-    if (!on || (await allowed(which === 'camera' ? 'camera' : 'microphone'))) return;
-    await browser.runtime.sendMessage({ to: 'bg', type: 'ask-media', camera: which === 'camera', mic: which === 'mic' });
-    window.close();
+  function toggleMedia(which: 'camera' | 'mic') {
+    if (which === 'camera') camera = !camera;
+    else mic = !mic;
+    void setPrefs({ recCamera: camera, recMic: mic });
   }
 
   async function startRecording() {

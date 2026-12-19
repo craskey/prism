@@ -123,7 +123,7 @@ test('camera bubble and mic: bubble on the page (and after a page load), voice m
   expect((await prism.waitForLog('record', t0)).detail).toMatch(/· mic · camera$/);
 
   // The bubble is showing a live camera picture (and no error note).
-  const bubbleFrame = () => page.frames().find((f) => f.url().endsWith('/bubble.html'));
+  const bubbleFrame = () => page.frames().find((f) => f.url().includes('/bubble.html'));
   await expect.poll(async () => bubbleFrame()?.evaluate(() => (document.querySelector('video') as HTMLVideoElement).videoWidth > 0 && document.querySelector('p')!.hidden), { timeout: 5000 }).toBe(true);
 
   // The camera drops mid-recording: the bubble reconnects by itself and logs it.
@@ -161,4 +161,45 @@ test('camera can’t start (the site blocks it): nothing is recorded, the page s
   await expect(page.locator('prism-countdown')).toHaveCount(0);
   expect(await prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('');
   expect(await prism.sw.evaluate(() => chrome.storage.session.get('recSession'))).toEqual({});
+});
+
+test('mic only: allowed on the page, nothing stays on screen, the voice is recorded', async ({ page, prism }) => {
+  await prism.sw.evaluate(async () => {
+    const { prefs = {} } = await chrome.storage.local.get('prefs');
+    await chrome.storage.local.set({ prefs: { ...prefs, recCamera: false, recMic: true } });
+  });
+  await page.goto(LONG);
+  const t0 = Date.now();
+  const started = prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    return (globalThis as any).__prismTest.startRecording(tab);
+  }, LONG);
+  await expect(page.locator('prism-countdown')).toHaveCount(1);
+  await expect(page.locator('prism-bubble')).toHaveCount(0); // the mic frame left once allowed
+  await page.keyboard.press('Enter');
+  expect(await started).toEqual({ ok: true });
+  expect((await prism.waitForLog('record', t0)).detail).toMatch(/· mic$/);
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopRecording(false));
+});
+
+test('camera lost mid-recording: the recording pauses, the bubble goes, the page says why', async ({ page, prism }) => {
+  await prism.sw.evaluate(async () => {
+    const { prefs = {} } = await chrome.storage.local.get('prefs');
+    await chrome.storage.local.set({ prefs: { ...prefs, recCamera: true, recMic: false } });
+  });
+  await page.goto(LONG);
+  const started = prism.sw.evaluate(async (url: string) => {
+    const [tab] = await chrome.tabs.query({ url });
+    return (globalThis as any).__prismTest.startRecording(tab);
+  }, LONG);
+  await expect(page.locator('prism-countdown')).toHaveCount(1);
+  await page.keyboard.press('Enter');
+  expect(await started).toEqual({ ok: true });
+  // What the bubble reports when it can't get the camera back.
+  const frame = page.frames().find((f) => f.url().includes('/bubble.html'))!;
+  await frame.evaluate(() => parent.postMessage({ prismBubble: 'lost', text: 'the camera was lost' }, '*'));
+  await expect(page.locator('prism-bubble')).toHaveCount(0);
+  await expect(page.locator('prism-notice')).toHaveCount(1);
+  await expect.poll(() => prism.sw.evaluate(() => chrome.action.getBadgeText({}))).toBe('❚❚');
+  await prism.sw.evaluate(() => (globalThis as any).__prismTest.stopRecording(false));
 });

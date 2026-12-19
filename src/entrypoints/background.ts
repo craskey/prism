@@ -78,8 +78,7 @@ async function openPage(path: string, from?: Browser.tabs.Tab, opts: { here?: bo
 }
 
 const openLibrary = (from?: Browser.tabs.Tab, leave = false) => openPage('/library.html', from, { here: true, leave, samePage: true });
-const askMedia = (camera: boolean, mic: boolean, tabId?: number) =>
-  openPage(`/media-access.html?camera=${camera ? 1 : 0}&mic=${mic ? 1 : 0}${tabId ? `&tab=${tabId}` : ''}`, undefined, { samePage: true });
+
 
 // Every capture is saved (secrets hidden as removable **** layers, original untouched), then read by
 // OCR in the background so it becomes searchable. Returns what to copy.
@@ -232,7 +231,7 @@ async function toggleRecording(tab: Browser.tabs.Tab) {
   return startRecording(tab);
 }
 
-async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; error?: string; needsPermission?: boolean }> {
+async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; error?: string }> {
   if (await recSession()) return { ok: true };
   if (starting) return { ok: false, error: 'Already starting' };
   starting = true;
@@ -246,27 +245,15 @@ async function startRecording(tab: Browser.tabs.Tab): Promise<{ ok: boolean; err
     await ensureOffscreen();
     const { recCamera, recMic } = await getPrefs();
 
-    // Camera or mic asked for but not allowed: nothing starts. Chrome can only ask on a visible
-    // Prism page; once you allow there, that page starts this recording for you.
+    // Camera / mic first, on this page: Chrome asks right here if Prism isn't allowed yet. Only when
+    // they're live: the countdown, then recording. Refused or unavailable: nothing records.
     if (recCamera || recMic) {
-      const st = (await browser.runtime.sendMessage({ to: 'offscreen', type: 'media-state' } satisfies ToOffscreen)) as { camera: string; mic: string };
-      const needCam = recCamera && st.camera !== 'granted';
-      const needMic = recMic && st.mic !== 'granted';
-      if (needCam || needMic) {
-        await askMedia(needCam, needMic, tab.id);
-        return { ok: false, needsPermission: true };
-      }
-    }
-
-    // The camera picture must be live before anything else: then the countdown, then recording.
-    if (recCamera) {
-      const b = await showBubble(tab.id!);
+      const b = await showBubble(tab.id!, { cam: recCamera, mic: recMic });
       if (!b.ok) {
-        // Prism's permission was checked just above, so a refusal here comes from the site's policy.
-        const why = b.error === 'Camera not allowed' ? 'this site blocks the camera' : (b.error ?? 'the camera didn’t start').replace(/^./, (c) => c.toLowerCase());
         await hideBubble(tab.id!);
-        await notice(tab.id!, `Recording didn’t start: ${why}. Turn Camera off in the Prism menu to record without it.`);
-        return { ok: false, error: why };
+        const off = recCamera && recMic ? 'Camera and Mic' : recCamera ? 'Camera' : 'Mic';
+        await notice(tab.id!, `Recording didn’t start: ${b.error}. Turn ${off} off in the Prism menu to record without ${recCamera && recMic ? 'them' : 'it'}.`);
+        return { ok: false, error: b.error };
       }
     }
     await countdown(tab.id!);
@@ -334,23 +321,26 @@ async function countdown(tabId: number) {
 // The camera bubble follows page loads when Prism may run on every site (granted for flows);
 // otherwise it stays on the page where recording started. Resolves once the picture is live.
 const BUBBLE_ID = 'prism-bubble';
-const BUBBLE_WAIT_MS = 8000;
+const BUBBLE_WAIT_MS = 90_000;
 const bubbleWaiters = new Map<number, (r: { ok: boolean; error?: string }) => void>();
 let starting = false;
 
-async function showBubble(tabId: number): Promise<{ ok: boolean; error?: string }> {
+async function showBubble(tabId: number, wants: { cam: boolean; mic: boolean }): Promise<{ ok: boolean; error?: string }> {
   const ready = new Promise<{ ok: boolean; error?: string }>((resolve) => {
     bubbleWaiters.set(tabId, resolve);
-    setTimeout(() => resolve({ ok: false, error: 'the camera didn’t start' }), BUBBLE_WAIT_MS);
+    // Long enough to read Chrome's prompt and answer it.
+    setTimeout(() => resolve({ ok: false, error: 'no answer to the permission prompt' }), BUBBLE_WAIT_MS);
   });
   try {
+    await browser.scripting.executeScript({ target: { tabId }, args: [wants], func: (w: { cam: boolean; mic: boolean }) => void (window.__prismBubbleWants = w) });
     await browser.scripting.executeScript({ target: { tabId }, files: ['/camera-bubble.js'] });
   } catch {
-    return { ok: false, error: 'Prism can’t show the camera on this page' };
+    return { ok: false, error: 'Prism can’t run on this page' };
   }
   const r = await ready;
   bubbleWaiters.delete(tabId);
-  if (r.ok && (await browser.permissions.contains(ALL_SITES))) {
+  // The camera picture follows page loads (the mic is already allowed by then).
+  if (r.ok && wants.cam && (await browser.permissions.contains(ALL_SITES))) {
     await browser.scripting.unregisterContentScripts({ ids: [BUBBLE_ID] }).catch(() => {});
     await browser.scripting.registerContentScripts([{ id: BUBBLE_ID, js: ['camera-bubble.js'], matches: ['<all_urls>'], runAt: 'document_idle', persistAcrossSessions: false }]);
   }
@@ -500,18 +490,21 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     case 'flow-stop':
       return stopFlow();
     case 'rec-start': {
-      // From the permission page: back to the tab it came from, then start.
-      if (msg.tabId) {
-        const t = await browser.tabs.update(msg.tabId, { active: true }).catch(() => undefined);
-        if (t?.windowId) await browser.windows.update(t.windowId, { focused: true }).catch(() => {});
-        return t ? startRecording(t) : { ok: false, error: 'That tab is gone' };
-      }
       const [active] = await browser.tabs.query({ active: true, currentWindow: true });
       return active ? startRecording(active) : { ok: false };
     }
     case 'bubble-ready':
       if (sender.tab?.id) bubbleWaiters.get(sender.tab.id)?.({ ok: msg.ok, error: msg.error });
       return;
+    case 'bubble-lost': {
+      // The camera died mid-recording: pause rather than record a dead camera, and say why.
+      const s = await recSession();
+      if (!s || sender.tab?.id !== s.tabId) return;
+      await hideBubble(s.tabId);
+      if (!s.paused) await pauseRecording(true);
+      await notice(s.tabId, `Recording paused: ${msg.error}. Resume from the Prism menu to go on without the camera, or stop.`);
+      return;
+    }
     case 'rec-pause':
       return pauseRecording(msg.on);
     case 'rec-stop':
@@ -553,8 +546,6 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     }
     case 'open-library':
       return openLibrary(sender.tab, msg.leave);
-    case 'ask-media':
-      return askMedia(msg.camera, msg.mic);
     case 'open-diagnostics':
       return openPage('/lab.html', sender.tab, { samePage: true });
     case 'ocr-now': {
