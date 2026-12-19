@@ -50,7 +50,7 @@ async function store(blob: Blob, meta: CaptureMeta) {
 }
 
 async function indexCaptures(ids?: string[]) {
-  const todo = ids ?? (await listCaptures()).filter((c) => c.ocrText === undefined && !c.deletedAt).map((c) => c.id);
+  const todo = ids ?? (await listCaptures()).filter((c) => !c.ocrLines && !c.deletedAt).map((c) => c.id);
   if (!todo.length) return;
   await ensureOffscreen();
   await browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr', ids: todo } satisfies ToOffscreen);
@@ -126,6 +126,9 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return indexCaptures();
     case 'open-library':
       return openLibrary();
+    case 'ocr-now':
+      await ensureOffscreen();
+      return browser.runtime.sendMessage({ to: 'offscreen', type: 'ocr-now', id: msg.id } satisfies ToOffscreen);
   }
 }
 

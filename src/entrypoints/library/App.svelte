@@ -11,6 +11,7 @@
     type Capture,
   } from '@/lib/captures';
   import { exportPng, type Doc } from '@/editor/doc';
+  import { allText, flatten, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
   type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
 
@@ -41,7 +42,7 @@
 
   const live = $derived(captures.filter((c) => !c.deletedAt));
   const trash = $derived(captures.filter((c) => c.deletedAt));
-  const reading = $derived(live.filter((c) => c.ocrText === undefined).length);
+  const reading = $derived(live.filter((c) => !c.ocrLines).length);
 
   const sites = $derived.by(() => {
     const m = new Map<string, { domain: string; url: string; count: number }>();
@@ -159,14 +160,68 @@
   async function openPreview(c: Capture) {
     previewId = c.id;
     selectedId = c.id;
+    pvSel = null;
+    pvLines = c.ocrLines ?? null;
+    if (!pvLines) void ocrNow(c).then((lines) => previewId === c.id && (pvLines = lines));
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = URL.createObjectURL(await rendered(c));
   }
 
   function closePreview() {
     previewId = null;
+    pvSel = null;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = '';
+  }
+
+  // ── Live Text ──────────────────────────────────────────────────────────────
+
+  async function ocrNow(c: Capture): Promise<OcrLines> {
+    if (c.ocrLines) return c.ocrLines;
+    const r = (await browser.runtime.sendMessage({ to: 'bg', type: 'ocr-now', id: c.id })) as { lines?: OcrLines } | undefined;
+    return r?.lines ?? [];
+  }
+
+  async function copyText(c: Capture) {
+    const text = allText(await ocrNow(c));
+    if (!text) return flash('No text found in this capture.');
+    await navigator.clipboard.writeText(text);
+    flash('Text copied.');
+  }
+
+  let pvLines = $state<OcrLines | null>(null);
+  let pvSel = $state<{ a: number; b: number } | null>(null);
+  let pvOver = $state(false);
+  let pvSvg = $state<SVGSVGElement>();
+  let pvDragging = false;
+  const pvWords = $derived(pvLines ? flatten(pvLines) : []);
+  const pvBoxes = $derived(pvSel ? selectionBoxes(pvWords, pvSel.a, pvSel.b) : []);
+  const pvView = $derived.by(() => {
+    const c = captures.find((x) => x.id === previewId);
+    if (!c) return { x: 0, y: 0, width: 1, height: 1 };
+    return (c.edit?.crop as { x: number; y: number; width: number; height: number } | null) ?? { x: 0, y: 0, width: c.width, height: c.height };
+  });
+  const pvPx = $derived(pvSvg ? pvView.width / Math.max(1, pvSvg.clientWidth) : 1);
+
+  function pvPoint(e: PointerEvent) {
+    const pt = pvSvg!.createSVGPoint();
+    pt.x = e.clientX;
+    pt.y = e.clientY;
+    return pt.matrixTransform(pvSvg!.getScreenCTM()!.inverse());
+  }
+
+  function pvDown(e: PointerEvent) {
+    const p = pvPoint(e);
+    const w = wordAt(pvWords, p.x, p.y, 3 * pvPx);
+    pvSel = w >= 0 ? { a: w, b: w } : null;
+    pvDragging = w >= 0;
+    if (pvDragging) pvSvg!.setPointerCapture(e.pointerId);
+  }
+
+  function pvMove(e: PointerEvent) {
+    const p = pvPoint(e);
+    if (pvDragging && pvSel) pvSel = { a: pvSel.a, b: nearestWord(pvWords, p.x, p.y) };
+    else pvOver = wordAt(pvWords, p.x, p.y, 3 * pvPx) >= 0;
   }
 
   async function select(i: number) {
@@ -202,6 +257,12 @@
     const c = shown[selectedIndex];
     const mod = e.metaKey || e.ctrlKey;
     if (e.key === '/' || (mod && e.key === 'k')) return void (e.preventDefault(), searchEl?.focus());
+    if (mod && e.shiftKey && e.key.toLowerCase() === 'c' && c) return void (e.preventDefault(), copyText(c));
+    if (mod && e.key === 'c' && previewId && pvSel) {
+      e.preventDefault();
+      void navigator.clipboard.writeText(selectionText(pvWords, pvSel.a, pvSel.b)).then(() => flash('Text copied.'));
+      return;
+    }
     if (mod && e.key === 'c' && c) return void (e.preventDefault(), copy(c));
     if (mod) return;
     if (e.key === 'Escape') return previewId ? closePreview() : void (selectedId = null);
@@ -336,6 +397,7 @@
                   <button onclick={(e) => (e.stopPropagation(), removeForever(c))}>{confirmDeleteId === c.id ? 'Confirm' : 'Delete'}</button>
                 {:else}
                   <button onclick={(e) => (e.stopPropagation(), copy(c))}>Copy</button>
+                  <button onclick={(e) => (e.stopPropagation(), copyText(c))} title="Copy the text in this capture (⇧⌘C)">Text</button>
                   <button onclick={(e) => (e.stopPropagation(), edit(c))}>Edit</button>
                   <button onclick={(e) => (e.stopPropagation(), openPreview(c))} aria-label="Preview">
                     <svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>
@@ -361,14 +423,38 @@
 {#if preview}
   <div class="preview" role="dialog" aria-label="Preview" onclick={closePreview} onkeydown={() => {}} tabindex="-1">
     <figure onclick={(e) => e.stopPropagation()} onkeydown={() => {}} role="presentation">
-      {#if previewUrl}<img src={previewUrl} alt={displayTitle(preview)} />{/if}
+      {#if previewUrl}
+        <!-- The rendered image sits at its crop position, so OCR word boxes (original pixels) line up. -->
+        <svg
+          bind:this={pvSvg}
+          class="pv"
+          class:over-text={pvOver}
+          viewBox="{pvView.x} {pvView.y} {pvView.width} {pvView.height}"
+          style="aspect-ratio:{pvView.width} / {pvView.height}; width:min(100%, {pvView.width / (preview.scale || preview.env.dpr || 1)}px, calc((100vh - 160px) * {pvView.width / pvView.height}))"
+          onpointerdown={pvDown}
+          onpointermove={pvMove}
+          onpointerup={() => (pvDragging = false)}
+          role="img"
+          aria-label={displayTitle(preview)}
+        >
+          <image href={previewUrl} x={pvView.x} y={pvView.y} width={pvView.width} height={pvView.height} />
+          {#each pvBoxes as b, i (i)}
+            <rect class="text-sel" x={b.x - 2 * pvPx} y={b.y - 2 * pvPx} width={b.width + 4 * pvPx} height={b.height + 4 * pvPx} rx={2 * pvPx} />
+          {/each}
+        </svg>
+      {/if}
       <figcaption>
         <div>
           <strong>{displayTitle(preview)}</strong>
           <span class="muted">{preview.domain} · {preview.width} × {preview.height} · {age(preview.createdAt)}</span>
         </div>
         <div class="actions">
-          <button class="quiet" onclick={() => copy(preview)}>Copy</button>
+          {#if pvSel}
+            <button class="quiet" onclick={() => navigator.clipboard.writeText(selectionText(pvWords, pvSel!.a, pvSel!.b)).then(() => flash('Text copied.'))}>Copy selection <kbd>⌘C</kbd></button>
+          {:else}
+            <button class="quiet" onclick={() => copyText(preview)}>Copy text <kbd>⇧⌘C</kbd></button>
+          {/if}
+          <button class="quiet" onclick={() => copy(preview)}>Copy image</button>
           <button class="primary" onclick={() => edit(preview)}>Edit <kbd>E</kbd></button>
         </div>
       </figcaption>
@@ -731,11 +817,25 @@
     border: 1px solid var(--line);
     box-shadow: var(--shadow);
   }
-  figure img {
+  .pv {
+    display: block;
+    flex: none; /* the figure is a flex column; without this the image collapses to a strip */
+    height: auto;
+    user-select: none;
     min-height: 0;
     max-height: calc(100vh - 160px);
-    object-fit: contain;
+    margin: 0 auto;
     background: var(--ink);
+    touch-action: none;
+  }
+  .pv.over-text {
+    cursor: text;
+  }
+  .pv :global(.text-sel) {
+    fill: color-mix(in srgb, var(--signal) 32%, transparent);
+  }
+  figure kbd {
+    margin-left: 2px;
   }
   figcaption {
     display: flex;

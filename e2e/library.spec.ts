@@ -28,7 +28,7 @@ async function waitForOcr(prism: any, timeout = 60_000) {
         const q = db.transaction('captures').objectStore('captures').getAll();
         q.onsuccess = () => r(q.result);
       });
-      return all.filter((c) => c.ocrText === undefined).length;
+      return all.filter((c) => !c.ocrLines).length;
     });
     if (unread === 0) return;
     await new Promise((r) => setTimeout(r, 300));

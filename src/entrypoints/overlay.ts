@@ -488,7 +488,7 @@ function mount() {
 <div class="actions">
   <button data-t="copy">Copy</button><button data-t="edit">Edit</button><button data-t="save">Save</button>
   <button class="more" data-t="more" aria-label="More">⋯</button>
-  <div class="menu" hidden><button data-t="env">Copy environment</button><button data-t="library">Open Library</button><button data-t="delete">Delete</button></div>
+  <div class="menu" hidden><button data-t="text">Copy text</button><button data-t="env">Copy environment</button><button data-t="library">Open Library</button><button data-t="delete">Delete</button></div>
 </div>`;
     const blob = base64ToBlob(dataUrl);
     const canvas = el.querySelector('canvas')!;
@@ -532,6 +532,13 @@ function mount() {
         status.innerHTML = '<b>Environment copied.</b>';
       }
       if (t === 'library') void send({ to: 'bg', type: 'open-library' });
+      if (t === 'text') {
+        // Reads the text now if background OCR hasn't reached this capture yet.
+        status.innerHTML = '<b>Reading text…</b>';
+        const r = await send<{ text?: string }>({ to: 'bg', type: 'ocr-now', id });
+        if (r?.text) await navigator.clipboard.writeText(r.text);
+        status.innerHTML = `<b>${r?.text ? 'Text copied.' : 'No text found.'}</b>`;
+      }
       if (t === 'delete') {
         void send({ to: 'bg', type: 'trash', id });
         el.remove();

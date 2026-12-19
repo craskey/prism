@@ -5,7 +5,8 @@
 import type { ToOffscreen } from '@/lib/messages';
 import { Stitcher } from '@/lib/image';
 import { saveBlob } from '@/lib/store';
-import { getCapture, setOcrText } from '@/lib/captures';
+import { getCapture, setOcr } from '@/lib/captures';
+import { allText, linesFromBlocks } from '@/lib/livetext';
 import { createWorker, OEM, type Worker } from 'tesseract.js';
 
 // Tab capture emits a frame only when the page changes. On a still page the only change is our scroll,
@@ -76,6 +77,12 @@ async function handle(msg: ToOffscreen) {
       for (const id of msg.ids) if (!queue.includes(id)) queue.push(id);
       void drain();
       return true;
+    case 'ocr-now': {
+      // Someone is waiting (Copy text before background OCR got to it): jump the queue.
+      const c = await getCapture(msg.id);
+      if (c?.ocrLines) return { text: allText(c.ocrLines), lines: c.ocrLines };
+      return read(msg.id);
+    }
   }
 }
 
@@ -98,6 +105,34 @@ const ocrWorker = () =>
     cacheMethod: 'none',
   }));
 
+// One OCR job at a time; the worker is single-threaded and a second job would only wait inside it.
+let busy: Promise<unknown> = Promise.resolve();
+
+function read(id: string) {
+  const job = busy.then(async () => {
+    const c = await getCapture(id);
+    if (!c) return { text: '', lines: [] };
+    if (c.ocrLines) return { text: allText(c.ocrLines), lines: c.ocrLines };
+    try {
+      const bmp = await createImageBitmap(c.blob);
+      const h = Math.min(bmp.height, OCR_MAX_HEIGHT);
+      const canvas = new OffscreenCanvas(bmp.width, h);
+      canvas.getContext('2d')!.drawImage(bmp, 0, 0);
+      bmp.close();
+      const { data } = await (await ocrWorker()).recognize(await canvas.convertToBlob(), {}, { text: true, blocks: true });
+      const lines = linesFromBlocks(data.blocks as never);
+      await setOcr(id, data.text.replace(/\s+/g, ' ').trim(), lines);
+      return { text: allText(lines), lines };
+    } catch (e) {
+      console.warn('OCR failed', id, e);
+      await setOcr(id, '', []);
+      return { text: '', lines: [] };
+    }
+  });
+  busy = job.catch(() => {});
+  return job;
+}
+
 async function drain() {
   if (draining) return;
   draining = true;
@@ -105,19 +140,8 @@ async function drain() {
     while (queue.length) {
       const id = queue.shift()!;
       const c = await getCapture(id);
-      if (!c || c.ocrText !== undefined) continue;
-      try {
-        const bmp = await createImageBitmap(c.blob);
-        const h = Math.min(bmp.height, OCR_MAX_HEIGHT);
-        const canvas = new OffscreenCanvas(bmp.width, h);
-        canvas.getContext('2d')!.drawImage(bmp, 0, 0);
-        bmp.close();
-        const { data } = await (await ocrWorker()).recognize(await canvas.convertToBlob());
-        await setOcrText(id, data.text.replace(/\s+/g, ' ').trim());
-      } catch (e) {
-        console.warn('OCR failed', id, e);
-        await setOcrText(id, '');
-      }
+      if (!c || c.ocrLines) continue;
+      await read(id);
     }
   } finally {
     draining = false;

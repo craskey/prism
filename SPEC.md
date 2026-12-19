@@ -599,3 +599,4 @@ Accounts · cloud storage/share links · paid tiers · direct Jira/Linear/GitHub
 | 2026-12-19 | OCR is Tesseract (SIMD LSTM + English `best_int`) bundled in the extension and run in the offscreen document | Offline and private (§12); adds ~6.9 MB to the package | On-demand model download |
 | 2026-12-19 | Library search is exact/prefix for short words, fuzzy only for words over 5 letters | "hover" must not match "over"; OCR typos happen in longer words | Fuzzy everywhere |
 | 2026-12-19 | Library opens from the toolbar icon's right-click menu, the thumbnail ⋯ menu and the editor; its shortcut is user-assigned | Chrome allows 4 suggested shortcuts (§15.2) | — |
+| 2026-12-19 | Live Text added to v0.1: OCR stores word boxes; drag over words in the editor or Library preview to select and copy them; "Copy text" in the thumbnail ⋯ menu, Library cards (⇧⌘C) and editor | Owner asked to copy text from screenshots; the OCR data already existed | Search-only use of OCR |

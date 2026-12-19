@@ -1,4 +1,6 @@
 // Every capture Prism takes, stored locally (SPEC §11, §15.3 subset for v0.1).
+
+import type { OcrLines } from './livetext';
 // Blobs live in IndexedDB for now; the Library step decides on OPFS.
 
 export type Env = {
@@ -33,6 +35,8 @@ export type Capture = CaptureMeta & {
   thumb?: Blob;
   // Text read from the image (SPEC §11). Undefined until OCR has run; '' when there is none.
   ocrText?: string;
+  // Word boxes for Live Text selection, in image pixels.
+  ocrLines?: OcrLines;
   edit?: Edit;
   deletedAt?: number;
 };
@@ -105,7 +109,7 @@ export async function listCaptures(): Promise<Capture[]> {
   return all.sort((a, b) => b.createdAt - a.createdAt);
 }
 
-export const setOcrText = (id: string, ocrText: string) => update(id, { ocrText });
+export const setOcr = (id: string, ocrText: string, ocrLines: OcrLines) => update(id, { ocrText, ocrLines });
 export const setThumb = (id: string, thumb: Blob) => update(id, { thumb });
 export const restoreCapture = (id: string) => update(id, { deletedAt: undefined });
 export const deleteForever = (id: string) => run('readwrite', (s) => s.delete(id));

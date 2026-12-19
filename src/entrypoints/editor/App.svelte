@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
+  import { allText, flatten, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
   import {
     COLORS,
     bounds,
@@ -139,8 +140,29 @@
     | { kind: 'draw'; start: Pt }
     | { kind: 'move'; start: Pt; original: Layer; moved: boolean }
     | { kind: 'handle'; which: 'a' | 'b' | 'br'; original: Layer }
+    | { kind: 'text' }
     | null;
   let gesture: Gesture = null;
+
+  // ── Live Text: drag over words in the image to select them ─────────────────
+
+  let ocrLines = $state<OcrLines | null>(null);
+  const words = $derived(ocrLines ? flatten(ocrLines) : []);
+  let textSel = $state<{ a: number; b: number } | null>(null);
+  let overText = $state(false);
+  const textBoxes = $derived(textSel ? selectionBoxes(words, textSel.a, textSel.b) : []);
+
+  async function loadText(id: string) {
+    const r = (await browser.runtime.sendMessage({ to: 'bg', type: 'ocr-now', id })) as { lines?: OcrLines } | undefined;
+    ocrLines = r?.lines ?? [];
+  }
+
+  async function copyText(all = false) {
+    const text = !all && textSel ? selectionText(words, textSel.a, textSel.b) : ocrLines ? allText(ocrLines) : '';
+    if (!text) return flash(ocrLines ? 'No text found in this capture.' : 'Still reading text…');
+    await navigator.clipboard.writeText(text);
+    flash(all || !textSel ? 'All text copied.' : 'Text copied.');
+  }
 
   function handleAt(l: Layer, p: Pt): 'a' | 'b' | 'br' | null {
     const r = 7 * px;
@@ -174,7 +196,15 @@
       }
       const hit = hitTest(doc.layers, p, 6 * px);
       selectedId = hit?.id ?? null;
-      if (hit) gesture = { kind: 'move', start: p, original: $state.snapshot(hit) as Layer, moved: false };
+      if (hit) {
+        textSel = null;
+        gesture = { kind: 'move', start: p, original: $state.snapshot(hit) as Layer, moved: false };
+        return;
+      }
+      // Not on an annotation: on a word, start a text selection; elsewhere, clear it.
+      const w = wordAt(words, p.x, p.y, 3 * px);
+      textSel = w >= 0 ? { a: w, b: w } : null;
+      if (w >= 0) gesture = { kind: 'text' };
       return;
     }
     if (tool === 'step') {
@@ -187,8 +217,18 @@
   }
 
   function onMove(e: PointerEvent) {
-    if (!gesture) return;
+    if (!gesture) {
+      if (tool === 'select' && words.length) {
+        const p = toImage(e);
+        overText = !hitTest(doc.layers, p, 6 * px) && wordAt(words, p.x, p.y, 3 * px) >= 0;
+      }
+      return;
+    }
     const p = toImage(e);
+    if (gesture.kind === 'text') {
+      textSel = { a: textSel!.a, b: nearestWord(words, p.x, p.y) };
+      return;
+    }
     if (gesture.kind === 'move') {
       const dx = p.x - gesture.start.x;
       const dy = p.y - gesture.start.y;
@@ -215,7 +255,7 @@
   function onUp() {
     const g = gesture;
     gesture = null;
-    if (!g) return;
+    if (!g || g.kind === 'text') return;
     if (g.kind === 'move' || g.kind === 'handle') {
       const now = doc.layers.find((l) => l.id === g.original.id)!;
       if (g.kind === 'move' && !g.moved) return;
@@ -361,14 +401,18 @@
     const k = e.key.toLowerCase();
     if (mod && k === 'z') return void (e.preventDefault(), e.shiftKey ? redo() : undo());
     if (mod && k === 'y') return void (e.preventDefault(), redo());
+    if (mod && e.shiftKey && k === 'c') return void (e.preventDefault(), copyText(true));
+    if (mod && k === 'c' && textSel) return void (e.preventDefault(), copyText());
     if (mod && k === 'c' && !getSelection()?.toString()) return void (e.preventDefault(), copy());
+    if (mod && k === 'a' && words.length) return void (e.preventDefault(), (textSel = { a: 0, b: words.length - 1 }));
     if (mod && k === 's') return void (e.preventDefault(), save());
     if (mod && (k === '=' || k === '+')) return void (e.preventDefault(), (zoom = Math.min(8, zoom * 1.25)));
     if (mod && k === '-') return void (e.preventDefault(), (zoom = Math.max(0.1, zoom / 1.25)));
     if (mod && k === '0') return void (e.preventDefault(), (zoom = 1));
     if (mod) return;
     if (e.key === 'Escape') {
-      if (cropDraft) cropDraft = null;
+      if (textSel) textSel = null;
+      else if (cropDraft) cropDraft = null;
       else if (selectedId) selectedId = null;
       else tool = 'select';
       return;
@@ -398,6 +442,8 @@
       img = await createImageBitmap(c.blob);
       imgUrl = URL.createObjectURL(c.blob);
       doc = (c.edit as Doc | undefined) ?? { layers: [], crop: null };
+      if (c.ocrLines) ocrLines = c.ocrLines;
+      else void loadText(c.id);
       capture = c;
       document.title = `${c.pageTitle || c.domain || 'Capture'} · Prism`;
     })();
@@ -455,6 +501,7 @@
         <svg
           bind:this={svg}
           class="tool-{tool}"
+          class:over-text={tool === 'select' && overText}
           viewBox="{view.x} {view.y} {view.width} {view.height}"
           width={cssW}
           height={cssH}
@@ -470,6 +517,9 @@
         >
           <image href={imgUrl} x="0" y="0" width={capture.width} height={capture.height} />
           <g>{@html rendered}</g>
+          {#each textBoxes as b, i (i)}
+            <rect class="text-sel" x={b.x - 2 * px} y={b.y - 2 * px} width={b.width + 4 * px} height={b.height + 4 * px} rx={2 * px} />
+          {/each}
           {#if selected && !editing}
             {@const b = bounds(selected)}
             <rect class="sel" x={b.x - 4 * px} y={b.y - 4 * px} width={b.width + 8 * px} height={b.height + 8 * px} stroke-width={1.5 * px} stroke-dasharray="{4 * px} {3 * px}" />
@@ -535,6 +585,18 @@
       {/if}
     </section>
 
+    <section>
+      <h2>Text in image</h2>
+      {#if !ocrLines}
+        <p class="muted small">Reading text…</p>
+      {:else if !ocrLines.length}
+        <p class="muted small">No text found in this capture.</p>
+      {:else}
+        <p class="muted small">Drag over words in the image to select them, then <kbd>⌘C</kbd>.</p>
+        <button class="quiet wide" onclick={() => copyText(true)}>Copy all text <kbd>⇧⌘C</kbd></button>
+      {/if}
+    </section>
+
     {#if capture}
       <section>
         <h2>Environment</h2>
@@ -552,7 +614,7 @@
 
     <section class="keys">
       <h2>Shortcuts</h2>
-      <p class="muted">⌘Z undo · ⇧⌘Z redo · ⌘C copy · ⌘S save · ⌫ delete · arrows nudge · ⌘± zoom · double-click text to edit</p>
+      <p class="muted">⌘Z undo · ⇧⌘Z redo · ⌘C copy image or selected text · ⇧⌘C copy all text · ⌘A select all text · ⌘S save · ⌫ delete · arrows nudge · ⌘± zoom · double-click a label to edit</p>
     </section>
   </aside>
 </div>
@@ -739,6 +801,18 @@
   }
   svg.tool-select {
     cursor: default;
+  }
+  svg.tool-select.over-text {
+    cursor: text;
+  }
+  .canvas :global(.text-sel) {
+    fill: color-mix(in srgb, var(--signal) 32%, transparent);
+    stroke: none;
+  }
+  .small {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.6;
   }
   svg.tool-text {
     cursor: text;
