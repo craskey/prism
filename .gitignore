@@ -31,3 +31,6 @@ playwright-report
 
 # Copied from node_modules on install (scripts/ocr-assets.mjs)
 public/ocr
+
+# Local release builds
+release/
