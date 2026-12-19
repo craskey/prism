@@ -98,6 +98,10 @@ async function mount() {
   const frame = root.querySelector('iframe')!;
   const onFrame = (e: MessageEvent) => {
     if (e.source !== frame.contentWindow || !e.data?.prismBubble) return;
+    if (e.data.prismBubble === 'log') {
+      void browser.runtime.sendMessage({ to: 'bg', type: 'log', entry: { spike: 'record', ok: false, detail: e.data.text, url: location.href } });
+      return;
+    }
     if (e.data.prismBubble === 'ready') {
       bubble.classList.add('live');
       void browser.runtime.sendMessage({ to: 'bg', type: 'bubble-ready', ok: true });
