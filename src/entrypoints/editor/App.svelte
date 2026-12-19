@@ -3,7 +3,7 @@
   import { getCapture, latestCapture, makeThumb, saveEdit, type Capture } from '@/lib/captures';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
   import { AUTO_BLUR, type Sensitive } from '@/lib/redact';
-  import { getRedactStyle, isCovered, maskLayer, redactLayer, setRedactStyle, type RedactStyle } from '@/lib/redact-apply';
+  import { PAINTS, getMaskPaint, isCovered, maskLayer, paintLayer, reblur, setMaskPaint } from '@/lib/redact-apply';
   import {
     COLORS,
     MARKERS,
@@ -20,7 +20,7 @@
     type Pt,
   } from '@/editor/doc';
 
-  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'redact' | 'step' | 'pen' | 'crop';
+  type Tool = 'select' | 'arrow' | 'box' | 'highlight' | 'spotlight' | 'text' | 'redact' | 'mask' | 'step' | 'pen' | 'crop';
 
   const TOOLS: { id: Tool; key: string; label: string; icon: string }[] = [
     { id: 'select', key: 'V', label: 'Select', icon: '<path d="M4 3l9 4.2-3.8 1.3L7.9 12.3z" fill="currentColor"/>' },
@@ -29,7 +29,8 @@
     { id: 'highlight', key: 'H', label: 'Highlighter', icon: '<path d="M9.5 2.5l4 4-6 6H3.5v-4z"/><path d="M2 14.5h12" stroke-opacity=".55"/>' },
     { id: 'spotlight', key: 'S', label: 'Spotlight', icon: '<rect x="1.5" y="1.5" width="13" height="13" rx="2" fill="currentColor" fill-opacity=".28" stroke="none"/><rect x="5" y="5" width="6" height="6" rx="1"/>' },
     { id: 'text', key: 'T', label: 'Text', icon: '<path d="M3 4V3h10v1M8 3v10M6 13h4"/>' },
-    { id: 'redact', key: 'X', label: 'Redact', icon: '<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7l1 1m0-1l-1 1M7.5 7l1 1m0-1l-1 1M10.5 7l1 1m0-1l-1 1" stroke-width="1.2"/>' },
+    { id: 'redact', key: 'X', label: 'Redact (****)', icon: '<rect x="1.5" y="4" width="13" height="8" rx="1.5"/><path d="M4.5 7l1 1m0-1l-1 1M7.5 7l1 1m0-1l-1 1M10.5 7l1 1m0-1l-1 1" stroke-width="1.2"/>' },
+    { id: 'mask', key: 'M', label: 'Mask (solid)', icon: '<rect x="2" y="4" width="12" height="8" rx="1.5" fill="currentColor"/>' },
     { id: 'step', key: 'N', label: 'Step number', icon: '<circle cx="8" cy="8" r="5.5"/><path d="M7 6.2l1.3-.9V11"/>' },
     { id: 'pen', key: 'P', label: 'Pen', icon: '<path d="M3 13c2-1 2.5-4 5-5.5S12 6 13 3"/>' },
     { id: 'crop', key: 'C', label: 'Crop', icon: '<path d="M4.5 1.5v10h10M1.5 4.5h10v10"/>' },
@@ -50,8 +51,8 @@
   let tool = $state<Tool>('select');
   let color = $state(COLORS[0]!);
   let marker = $state(MARKERS[0]!); // highlighter ink, separate from the pen colour
-  let redactStyle = $state<RedactStyle>('stars');
-  void getRedactStyle().then((s) => (redactStyle = s));
+  let paint = $state(PAINTS[0]!); // Mask tool colour, remembered
+  void getMaskPaint().then((p) => (paint = p));
   let sizeIndex = $state(1);
   let selectedId = $state<string | null>(null);
 
@@ -175,25 +176,25 @@
     return [...counts].map(([k, n]) => `${n} ${NOUN[k]![n === 1 ? 0 : 1]}`).join(' · ');
   }
 
-  // Hidden in the remembered redact style ("****" by default).
-  async function hideItems(items: Sensitive[]) {
+  // Prism always hides as "****" (Redact); the Mask tool is for covering things by hand.
+  function hideItems(items: Sensitive[]) {
     if (!img || !items.length) return;
-    const layers = await Promise.all(items.map((x) => redactLayer(img!, x.box, redactStyle)));
-    commit({ ...doc, layers: [...doc.layers, ...layers] });
+    commit({ ...doc, layers: [...doc.layers, ...items.map((x) => maskLayer(img!, x.box))] });
   }
 
   // A redaction is re-made from the original pixels wherever it ends up: a blur carrying its old
   // patch would show the real content where it used to be, and **** picks up the new colours.
   async function rehide(l: Layer): Promise<Layer> {
-    if (l.type === 'blur') return { ...(await redactLayer(img!, l.box, 'blur')), id: l.id };
+    if (l.type === 'blur') return { ...(await reblur(img!, l.box)), id: l.id };
     if (l.type === 'mask') return { ...maskLayer(img!, l.box), id: l.id };
     return l;
   }
 
-  async function pickRedactStyle(style: RedactStyle) {
-    redactStyle = style;
-    void setRedactStyle(style);
-    if (selected?.type === 'blur' || selected?.type === 'mask') replaceLayer({ ...(await redactLayer(img!, selected.box, style)), id: selected.id });
+  // Picking a paint also recolours a selected mask.
+  function pickPaint(c: string) {
+    paint = c;
+    void setMaskPaint(c);
+    if (selected?.type === 'paint') replaceLayer({ ...selected, color: c });
   }
   let textSel = $state<{ a: number; b: number } | null>(null);
   let overText = $state(false);
@@ -217,7 +218,7 @@
       if (Math.hypot(p.x - l.a.x, p.y - l.a.y) <= r) return 'a';
       if (Math.hypot(p.x - l.b.x, p.y - l.b.y) <= r) return 'b';
     }
-    if (l.type === 'box' || l.type === 'blur' || l.type === 'mask' || l.type === 'highlight' || l.type === 'spotlight') {
+    if ('box' in l) {
       if (Math.hypot(p.x - (l.box.x + l.box.width), p.y - (l.box.y + l.box.height)) <= r) return 'br';
     }
     return null;
@@ -297,6 +298,7 @@
     if (tool === 'highlight') draft = { id: draft?.id ?? uid(), type: 'highlight', box: normBox(s, p), color: marker, stroke: 0 };
     if (tool === 'spotlight') draft = { id: draft?.id ?? uid(), type: 'spotlight', box: clampBox(normBox(s, p)), color: '', stroke: 0 };
     if (tool === 'redact') draft = { id: draft?.id ?? uid(), type: 'box', box: normBox(s, p), color: '#6B8AFF', stroke: 1.5 * px };
+    if (tool === 'mask') draft = { id: draft?.id ?? uid(), type: 'paint', box: normBox(s, p), color: paint, stroke: 0 };
     if (tool === 'pen' && draft?.type === 'pen') draft = { ...draft, points: [...draft.points, p] };
     if (tool === 'crop') cropDraft = clampBox(normBox(s, p));
   }
@@ -324,7 +326,12 @@
     if ((d.type === 'box' || d.type === 'highlight' || d.type === 'spotlight') && (d.box.width < tiny || d.box.height < tiny)) return;
     if (d.type === 'pen' && d.points.length < 2) return;
     if (tool === 'redact' && d.type === 'box') {
-      commit({ ...doc, layers: [...doc.layers, await redactLayer(img!, d.box, redactStyle)] });
+      commit({ ...doc, layers: [...doc.layers, maskLayer(img!, d.box)] });
+      return;
+    }
+    if (d.type === 'paint') {
+      if (d.box.width < tiny || d.box.height < tiny) return;
+      commit({ ...doc, layers: [...doc.layers, paintLayer(img!, d.box, paint)] });
       return;
     }
     commit({ ...doc, layers: [...doc.layers, d] });
@@ -636,7 +643,7 @@
             class="primary"
             onclick={async () => {
               const then = gate;
-              await hideItems(pendingSecrets);
+              hideItems(pendingSecrets);
               await (then === 'copy' ? copy(true) : save(true));
             }}>Hide it</button
           >
@@ -649,12 +656,15 @@
   <aside class="panel">
     <section>
       <h2>Style</h2>
-      {#if styleFor === 'redact' || styleFor === 'mask' || styleFor === 'blur'}
-        <div class="sizes" role="radiogroup" aria-label="Redact as">
-          <button class:on={redactStyle === 'stars'} onclick={() => pickRedactStyle('stars')} role="radio" aria-checked={redactStyle === 'stars'}><span class="mono">****</span></button>
-          <button class:on={redactStyle === 'blur'} onclick={() => pickRedactStyle('blur')} role="radio" aria-checked={redactStyle === 'blur'}>Blur</button>
+      {#if (selected ? styleFor === 'paint' : tool === 'mask')}
+        <div class="swatches" role="radiogroup" aria-label="Mask color">
+          {#each PAINTS as c (c)}
+            <button class="swatch" class:on={paint === c} style="--c:{c}" onclick={() => pickPaint(c)} aria-label="Mask {c}" role="radio" aria-checked={paint === c}></button>
+          {/each}
         </div>
-        <p class="muted small hint">Also used when Prism hides secrets for you.</p>
+        <p class="muted small hint">A solid block. Covers anything, including faces and images.</p>
+      {:else if styleFor === 'redact' || styleFor === 'mask' || styleFor === 'blur'}
+        <p class="muted small">Hides text as <span class="mono">****</span> in the area's own colors. Prism uses this when it hides secrets for you.</p>
       {:else if styleFor === 'spotlight'}
         <p class="muted small">Drag over what matters. Everything outside your spotlights is dimmed.</p>
       {:else if styleFor === 'highlight'}
@@ -948,11 +958,12 @@
   .ok {
     color: var(--pass);
   }
+
   .warn {
     color: var(--fail);
   }
-  .hint {
-    margin-top: 8px;
+  .small.hint {
+    margin-top: 10px;
   }
   .canvas :global(.text-sel) {
     fill: color-mix(in srgb, var(--signal) 32%, transparent);
@@ -971,6 +982,7 @@
   svg.tool-highlight,
   svg.tool-spotlight,
   svg.tool-redact,
+  svg.tool-mask,
   svg.tool-step,
   svg.tool-pen,
   svg.tool-crop {
@@ -1071,7 +1083,8 @@
     padding: 0;
     border-radius: 50%;
     background: var(--c);
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.15);
+    /* A hairline in the text colour, so white shows on light and black on dark. */
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 22%, transparent);
   }
   .swatch.on {
     outline: 2px solid var(--signal);

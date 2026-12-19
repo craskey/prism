@@ -73,16 +73,20 @@ test('undo removes and redo restores', async ({ page, prism, context }) => {
   await expect(boxes).toHaveCount(1);
 });
 
-test('redact as blur pixelates the region in the export', async ({ page, prism, context }) => {
+test('mask paints an opaque block, gray by default, colour selectable', async ({ page, prism, context }) => {
   const { editor, at } = await setup(page, prism, context);
-  // The parent page title text sits around here; after blur, neighbouring pixels in a block match.
-  await editor.keyboard.press('x');
-  await editor.getByRole('radio', { name: 'Blur' }).click();
+  await editor.keyboard.press('m');
+  await expect(editor.getByRole('radio', { name: 'Mask #9B9BA3' })).toHaveAttribute('aria-checked', 'true');
   await drag(editor, at(0.14, 0.03), at(0.47, 0.1));
   await exported(editor, page);
-  const a = await px(page, 0.2, 0.06);
-  const b = await px(page, 0.2 + 1 / 2560, 0.06);
-  expect(a).toEqual(b);
+  expect(await px(page, 0.3, 0.065)).toEqual([0x9b, 0x9b, 0xa3, 255]);
+  // Picking another paint converts the selected redaction.
+  await editor.bringToFront();
+  await editor.keyboard.press('v');
+  await editor.mouse.click(at(0.3, 0.065).x, at(0.3, 0.065).y);
+  await editor.getByRole('radio', { name: 'Mask #0E0E12' }).click();
+  await exported(editor, page);
+  expect(await px(page, 0.3, 0.065)).toEqual([0x0e, 0x0e, 0x12, 255]);
 });
 
 test('step numbers count up and renumber after delete', async ({ page, prism, context }) => {
@@ -157,7 +161,6 @@ test('spotlight dims everything outside it and leaves the inside untouched', asy
 test('redact as **** paints the region in its own background with asterisks', async ({ page, prism, context }) => {
   const { editor, at } = await setup(page, prism, context);
   await editor.keyboard.press('x');
-  await expect(editor.getByRole('radio', { name: '****' })).toHaveAttribute('aria-checked', 'true'); // the default
   await drag(editor, at(0.14, 0.03), at(0.47, 0.1));
   await expect(editor.locator('svg[role="img"] g[data-id] text')).toContainText('****');
   await exported(editor, page);

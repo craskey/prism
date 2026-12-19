@@ -2,7 +2,7 @@ import type { PageMetrics, Saved, ScrollTarget, SpikeEntry, ToBackground, ToOffs
 import { addLog, getBlob, listLog } from '@/lib/store';
 import { blobToDataUrl, dataUrlToBlob, Stitcher } from '@/lib/image';
 import { getCapture, latestCapture, listCaptures, purgeTrash, saveCapture, trashCapture, type CaptureMeta } from '@/lib/captures';
-import { applyAutoRedact, getRedactStyle } from '@/lib/redact-apply';
+import { applyAutoRedact } from '@/lib/redact-apply';
 import { toImage, type Sensitive } from '@/lib/redact';
 import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
 
@@ -48,7 +48,7 @@ const openLibrary = () => browser.tabs.create({ url: browser.runtime.getURL('/li
 // Every capture is saved (secrets hidden as removable **** layers, original untouched), then read by
 // OCR in the background so it becomes searchable. Returns what to copy.
 async function store(blob: Blob, meta: CaptureMeta, sensitive: Sensitive[] = []) {
-  const { rendered, edit, hidden } = await applyAutoRedact(blob, sensitive, await getRedactStyle());
+  const { rendered, edit, hidden } = await applyAutoRedact(blob, sensitive);
   const capture = await saveCapture(blob, meta, { edit, sensitive, rendered });
   void indexCaptures([capture.id]);
   return { capture, rendered, hidden };

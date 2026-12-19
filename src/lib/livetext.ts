@@ -79,7 +79,7 @@ export function selectionBoxes(flat: Flat, a: number, b: number) {
 
 // Words under a blur or **** mask stay hidden from Live Text too, or "Copy text" would leak them.
 export function hideBlurred(lines: OcrLines, layers: readonly unknown[] = []): OcrLines {
-  const blurs = (layers as { type: string; box?: { x: number; y: number; width: number; height: number } }[]).filter((l) => (l.type === 'blur' || l.type === 'mask') && l.box).map((l) => l.box!);
+  const blurs = (layers as { type: string; box?: { x: number; y: number; width: number; height: number } }[]).filter((l) => (l.type === 'blur' || l.type === 'mask' || l.type === 'paint') && l.box).map((l) => l.box!);
   if (!blurs.length) return lines;
   const covered = (w: OcrWord) => {
     const cx = (w.x0 + w.x1) / 2;
