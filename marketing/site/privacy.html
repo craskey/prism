@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy policy · Prism</title>
+  <meta name="description" content="Prism collects nothing. Everything it captures stays in your browser on your computer.">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="wrap top">
+    <a class="mark" href="/"><img src="/icon.png" alt="" width="28" height="28">Prism <small>by Craskey</small></a>
+    <nav aria-label="Main">
+      <a class="button small" data-store href="https://chromewebstore.google.com/">Add to Chrome</a>
+    </nav>
+  </header>
+
+  <main class="wrap">
+    <article class="doc">
+      <h1>Privacy policy</h1>
+      <p class="updated">Prism, a browser extension by Craskey. Effective December 20, 2026.</p>
+
+      <h2>The short version</h2>
+      <p>Prism does not collect, send or sell any data. It has no servers, no accounts, no analytics and no ads. Everything it captures is stored in your browser on your computer, and leaves it only when you copy, save or drag it somewhere yourself.</p>
+
+      <h2>What Prism stores, and where</h2>
+      <p>Prism keeps the following in your browser’s own storage (IndexedDB and extension storage) on your computer:</p>
+      <ul>
+        <li>Screenshots and screen recordings you take, with the edits you make to them.</li>
+        <li>The text read from your screenshots, so you can search and copy it. This reading happens on your computer; the text-recognition engine ships inside the extension.</li>
+        <li>For each capture: the page address and title, the time, and your browser window size.</li>
+        <li>Flows: the steps you capture, and short descriptions of what you clicked and typed between them. Passwords and anything that looks like a secret, an email address, a phone number or a card number are recorded only as “typed into a field (hidden)”, never as values.</li>
+        <li>Console and network snapshots, only when DevTools was open on that tab when you took a screenshot (see below).</li>
+        <li>Your settings, such as your last editing tool and where to save files.</li>
+      </ul>
+      <p>You can delete any capture in the Library. Items in Trash are deleted permanently after 30 days. Removing the extension deletes everything Prism stored.</p>
+
+      <h2>Console and network snapshots</h2>
+      <p>When DevTools is open on a tab and you take a screenshot there, Prism keeps that tab’s console messages and network requests as they were at that moment, so you can attach them to a bug report. To read the console exactly, Prism briefly attaches Chrome’s debugger to that tab after the screenshot is taken, then detaches; Chrome shows a notice while it does. Prism never does this on a tab without DevTools open.</p>
+      <p>Before anything is stored: cookie and authorization headers are dropped; values in web addresses that look like tokens, keys or passwords are replaced with ****; secrets, email addresses, phone numbers and card numbers in messages and request or response bodies are replaced with ****; and bodies are limited to 64 KB.</p>
+
+      <h2>Camera, microphone and recordings</h2>
+      <p>If you turn on Camera or Mic for a recording, Chrome asks your permission on the page you’re recording. Your camera picture and voice go only into the recording, which is stored on your computer like everything else.</p>
+
+      <h2>Permissions and why Prism asks for them</h2>
+      <table>
+        <tr><th>Permission</th><th>Used for</th></tr>
+        <tr><td>Active tab, scripting</td><td>Showing the capture overlay, the flow pill and the camera bubble on the page you’re capturing.</td></tr>
+        <tr><td>Tab capture, offscreen</td><td>Full-page screenshots and tab recordings; reading text in screenshots in the background.</td></tr>
+        <tr><td>Storage, unlimited storage</td><td>Keeping your Library and settings on your computer.</td></tr>
+        <tr><td>Clipboard, downloads</td><td>Copying and saving what you capture, when you ask.</td></tr>
+        <tr><td>Context menus, favicon</td><td>“Open Library” on the toolbar icon; site icons in the Library.</td></tr>
+        <tr><td>Debugger, DevTools page</td><td>Console and network snapshots, only on tabs with DevTools open (above).</td></tr>
+        <tr><td>Access to websites (optional)</td><td>Asked only if you use flows or the camera bubble, so they can follow you from page to page.</td></tr>
+      </table>
+
+      <h2>Sharing</h2>
+      <p>Prism shares nothing with Craskey or anyone else. When you copy, save or drag a capture into another app, that app’s own privacy policy applies to what you put there.</p>
+
+      <h2>Children</h2>
+      <p>Prism is a tool for professionals and is not directed at children under 13. It collects no data from anyone.</p>
+
+      <h2>Changes</h2>
+      <p>If this policy changes, the new version will be posted on this page with a new effective date. Prism will never start collecting data without asking you first.</p>
+
+      <h2>Contact</h2>
+      <p>Questions: <a href="mailto:admin@craskey.com">admin@craskey.com</a></p>
+    </article>
+  </main>
+
+  <footer class="wrap foot">
+    <span>© 2026 Craskey. Prism is free.</span>
+    <nav aria-label="Footer">
+      <a href="/">Home</a>
+      <a href="mailto:admin@craskey.com">Contact</a>
+    </nav>
+  </footer>
+</body>
+</html>

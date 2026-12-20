@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Invoices · Northwind</title>
+<!-- A fictional app for Prism's marketing screenshots (store listing, website). Has a real bug:
+     paying an invoice fails with a 404 and logs errors, so the console + network snapshot has a story. -->
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif; color: #1B1D2A; background: #F7F7FB; }
+  .side { position: fixed; inset: 0 auto 0 0; width: 220px; background: #12131C; color: #C9CBDA; padding: 20px 14px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: #fff; font-weight: 700; font-size: 16px; margin: 0 6px 26px; }
+  .brand i { width: 26px; height: 26px; border-radius: 7px; background: linear-gradient(135deg, #34D399, #059669); }
+  .side a { display: block; padding: 8px 10px; border-radius: 7px; color: inherit; text-decoration: none; margin-bottom: 2px; }
+  .side a.on { background: #23253A; color: #fff; }
+  main { margin-left: 220px; padding: 28px 36px; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 22px; }
+  h1 { font-size: 24px; margin: 0; letter-spacing: -0.01em; }
+  .sub { color: #6B6F85; margin-top: 2px; }
+  button { font: inherit; font-weight: 600; border: 0; border-radius: 8px; padding: 9px 16px; cursor: pointer; }
+  .primary { background: #059669; color: #fff; }
+  .ghost { background: #fff; border: 1px solid #E2E3EE; color: #1B1D2A; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-bottom: 22px; }
+  .stat { background: #fff; border: 1px solid #E8E9F2; border-radius: 12px; padding: 16px 18px; }
+  .stat b { display: block; font-size: 24px; margin-top: 4px; letter-spacing: -0.01em; }
+  .stat small { color: #6B6F85; }
+  .up { color: #059669; font-weight: 600; } .down { color: #DC2626; font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #E8E9F2; border-radius: 12px; overflow: hidden; }
+  th, td { text-align: left; padding: 12px 18px; border-bottom: 1px solid #F0F1F6; }
+  th { color: #6B6F85; font-weight: 500; font-size: 13px; background: #FBFBFD; }
+  tr:last-child td { border-bottom: 0; }
+  .pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .paid { background: #DCFCE7; color: #166534; } .due { background: #FEF3C7; color: #92400E; } .late { background: #FEE2E2; color: #991B1B; }
+  .amt { font-variant-numeric: tabular-nums; font-weight: 600; }
+  #toast { position: fixed; right: 28px; bottom: 28px; background: #1B1D2A; color: #fff; padding: 12px 16px; border-radius: 10px; display: none; box-shadow: 0 10px 30px rgba(0,0,0,.2); }
+  #toast.show { display: block; }
+  #toast b { color: #FCA5A5; }
+</style>
+</head>
+<body>
+<nav class="side">
+  <div class="brand"><i></i>Northwind</div>
+  <a href="#">Overview</a><a href="#" class="on">Invoices</a><a href="#">Customers</a><a href="#">Payouts</a><a href="#">Settings</a>
+</nav>
+<main>
+  <header>
+    <div><h1>Invoices</h1><div class="sub">December 2026 · 128 invoices</div></div>
+    <div><button class="ghost">Export</button> <button class="primary" id="pay">Pay selected</button></div>
+  </header>
+  <section class="stats">
+    <div class="stat"><small>Collected</small><b>$84,210</b><span class="up">+12.4%</span> <small>vs November</small></div>
+    <div class="stat"><small>Outstanding</small><b>$12,940</b><small>23 invoices</small></div>
+    <div class="stat"><small>Overdue</small><b>$3,180</b><span class="down">4 invoices</span></div>
+  </section>
+  <table>
+    <thead><tr><th>Invoice</th><th>Customer</th><th>Issued</th><th>Status</th><th>Amount</th></tr></thead>
+    <tbody>
+      <tr><td>INV-2041</td><td>Lumen Labs</td><td>Dec 18</td><td><span class="pill due">Due</span></td><td class="amt">$4,200.00</td></tr>
+      <tr><td>INV-2040</td><td>Harbor &amp; Co</td><td>Dec 17</td><td><span class="pill paid">Paid</span></td><td class="amt">$1,180.00</td></tr>
+      <tr><td>INV-2039</td><td>Atlas Freight</td><td>Dec 15</td><td><span class="pill late">Overdue</span></td><td class="amt">$2,640.00</td></tr>
+      <tr><td>INV-2038</td><td>Kite Studio</td><td>Dec 14</td><td><span class="pill paid">Paid</span></td><td class="amt">$860.00</td></tr>
+      <tr><td>INV-2037</td><td>Orbit Health</td><td>Dec 12</td><td><span class="pill due">Due</span></td><td class="amt">$3,920.00</td></tr>
+      <tr><td>INV-2036</td><td>Juniper Foods</td><td>Dec 11</td><td><span class="pill paid">Paid</span></td><td class="amt">$1,540.00</td></tr>
+    </tbody>
+  </table>
+</main>
+<div id="toast" role="alert"><b>Payment failed.</b> We couldn’t reach the payment service.</div>
+<script>
+  console.log('Invoices loaded: %d rows', 6);
+  console.warn('Deprecated: invoice.total() will be removed in v4, use invoice.amount');
+  document.getElementById('pay').addEventListener('click', async () => {
+    const r = await fetch('/api/payments/charge?invoice=INV-2041', { method: 'GET' });
+    if (!r.ok) {
+      console.error('Payment failed', { invoice: 'INV-2041', status: r.status, retry: false });
+      document.getElementById('toast').classList.add('show');
+      const intent = undefined;
+      setTimeout(() => intent.confirm(), 0);
+    }
+  });
+</script>
+</body>
+</html>

@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Prism: screenshots with the console, network and steps behind them</title>
+  <meta name="description" content="Prism is a free Chrome extension for developers and QA. Screenshots, step-by-step flows and tab recordings that keep the page's console, network and the steps that led there. Everything stays on your computer.">
+  <meta name="theme-color" content="#f5f6fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1016" media="(prefers-color-scheme: dark)">
+  <meta property="og:title" content="Prism: beyond pixels">
+  <meta property="og:description" content="Screenshots, flows and tab recordings with the console, network and steps behind them. Free, local, for developers and QA.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="/favicon.png" type="image/png">
+  <link rel="apple-touch-icon" href="/icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- The store link goes here once the listing is live (one place: data-store links below). -->
+  <header class="wrap top">
+    <a class="mark" href="/"><img src="/icon.png" alt="" width="28" height="28">Prism <small>by Craskey</small></a>
+    <nav aria-label="Main">
+      <a href="#screenshots">Screenshots</a>
+      <a href="#console">Console and network</a>
+      <a href="#flows">Flows</a>
+      <a href="#recording">Recording</a>
+      <a class="button small" data-store href="https://chromewebstore.google.com/">Add to Chrome</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="wrap hero" aria-labelledby="hero-title">
+      <h1 id="hero-title">Beyond pixels.</h1>
+      <p class="lede">Prism captures what happened on a page, not only how it looked: <strong>the screenshot, the words in it, the console and network at that moment, and the steps that led there.</strong> Made for developers and QA.</p>
+      <div class="cta">
+        <a class="button" data-store href="https://chromewebstore.google.com/"><img src="/icon.png" alt="">Add to Chrome, it’s free</a>
+        <p>Works in Chrome and Edge. No account. Everything stays on your computer.</p>
+      </div>
+
+      <div class="dispersion" aria-label="One capture, split into its layers">
+        <figure class="capture" aria-hidden="true">
+          <div class="bar"><i></i><i></i><i></i></div>
+          <div class="app">
+            <div class="side"><b></b><b></b><b></b><b></b></div>
+            <div class="main">
+              <h3>Invoices</h3>
+              <div class="row"><span>INV-2041</span><span>Lumen Labs</span><span class="pill due">Due</span><span>$4,200</span></div>
+              <div class="row"><span>INV-2040</span><span>Harbor &amp; Co</span><span class="pill paid">Paid</span><span>$1,180</span></div>
+              <div class="row"><span>INV-2039</span><span>Atlas Freight</span><span class="pill due">Due</span><span>$2,640</span></div>
+              <div class="row"><span>INV-2038</span><span>Kite Studio</span><span class="pill paid">Paid</span><span>$860</span></div>
+              <div class="toast"><b>Payment failed.</b> Try again later.</div>
+              <span class="note-box"></span>
+              <span class="step">1</span>
+            </div>
+          </div>
+        </figure>
+
+        <div class="prism-glass" aria-hidden="true">
+          <svg viewBox="0 0 200 300" preserveAspectRatio="none">
+            <defs>
+              <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#ffffff" stop-opacity="0.9"/>
+                <stop offset="1" stop-color="#c9d2ff" stop-opacity="0.55"/>
+              </linearGradient>
+            </defs>
+            <line class="beam-in" x1="0" y1="150" x2="88" y2="150" stroke="#ffffff" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke" style="filter: drop-shadow(0 0 4px rgba(79,107,255,.55))"/>
+            <g class="beam-out" stroke-width="3" stroke-linecap="round" vector-effect="non-scaling-stroke" fill="none">
+              <line x1="114" y1="150" x2="200" y2="30" stroke="#3ccbf4" vector-effect="non-scaling-stroke"/>
+              <line x1="114" y1="150" x2="200" y2="90" stroke="#3a9cf7" vector-effect="non-scaling-stroke"/>
+              <line x1="114" y1="150" x2="200" y2="150" stroke="#4f6bff" vector-effect="non-scaling-stroke"/>
+              <line x1="114" y1="150" x2="200" y2="210" stroke="#6d62fb" vector-effect="non-scaling-stroke"/>
+              <line x1="114" y1="150" x2="200" y2="270" stroke="#8b5cf6" vector-effect="non-scaling-stroke"/>
+            </g>
+            <polygon points="100,96 132,204 68,204" fill="url(#glass)" stroke="#4f6bff" stroke-opacity="0.45" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+          </svg>
+        </div>
+
+        <ol class="layers">
+          <li style="--c:#3ccbf4;--i:0"><div><b>The picture</b><span>Exactly what you saw, frozen the moment you pressed the key.</span></div></li>
+          <li style="--c:#3a9cf7;--i:1"><div><b>The words in it</b><span>Search them, copy them, even change them.</span></div></li>
+          <li style="--c:#4f6bff;--i:2"><div><b>The console</b><code>Uncaught TypeError: intent is undefined</code></div></li>
+          <li style="--c:#6d62fb;--i:3"><div><b>The network</b><code>GET /api/payments/charge 404</code></div></li>
+          <li style="--c:#8b5cf6;--i:4"><div><b>The steps</b><span>Opened Invoices, clicked Pay selected, then the error appeared.</span></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="wrap ability" id="screenshots" aria-labelledby="h-shots">
+      <div class="text">
+        <h2 id="h-shots">Screenshots that hold still</h2>
+        <p>Prism freezes the page before you select, so hover menus and tooltips stay put. Pick an area, an element, the visible page or the whole page, and it’s already on your clipboard.</p>
+        <ul>
+          <li>Area, element, scrolling box or the full page, from <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd></li>
+          <li>Arrows, boxes, highlighter, spotlight, step numbers, crop and share frames</li>
+          <li>Change the words in a screenshot, at the same size, weight and colour</li>
+          <li>API keys and tokens are hidden before anything leaves your screen</li>
+        </ul>
+      </div>
+      <figure class="mock retext" aria-label="Editing the words in a screenshot">
+        <div class="line">Total due <span class="old">120</span> <span class="new">95</span> USD</div>
+        <p>Click a word, type, press Enter. The rest of the line moves up to fit.</p>
+      </figure>
+    </section>
+
+    <section class="wrap ability flip" id="console" aria-labelledby="h-console">
+      <div class="text">
+        <h2 id="h-console">Bugs arrive with their evidence</h2>
+        <p>Open DevTools, reproduce the bug, take a screenshot. Prism keeps the console and network exactly as they were at that moment, and shows them the way DevTools does.</p>
+        <ul>
+          <li>Errors with their stack traces, warnings and logs</li>
+          <li>Every request with its status, timing, headers, payload and response</li>
+          <li>Copy the errors and failed requests into Linear or GitHub, or save a HAR</li>
+          <li>Cookies and authorization headers are never stored; tokens are masked</li>
+        </ul>
+      </div>
+      <div class="stack">
+        <figure class="mock" aria-label="Console kept with a screenshot">
+          <div class="head"><span class="tab on">Console</span><span class="tab">Network</span><span class="count">3 errors</span></div>
+          <ul class="console">
+            <li><span></span><span>Invoices loaded: 6 rows</span><span class="src">app.js:12</span></li>
+            <li class="warn"><span>⚠</span><span>Deprecated: invoice.total() will be removed in v4</span><span class="src">app.js:13</span></li>
+            <li class="err"><span>✕</span><span>Payment failed {invoice: 'INV-2041', status: 404}</span><span class="src">pay.js:41</span></li>
+            <li class="err"><span>✕</span><span>Uncaught TypeError: intent is undefined</span><span class="src">pay.js:44</span></li>
+          </ul>
+        </figure>
+        <figure class="mock net" aria-label="Network kept with a screenshot">
+          <div class="r th"><span>Name</span><span>Status</span><span>Time</span><span>Waterfall</span></div>
+          <div class="r"><span>invoices?month=2026-12</span><span>200</span><span>184 ms</span><span class="wf"><i style="left:8%;width:22%"></i></span></div>
+          <div class="r"><span>me</span><span>200</span><span>92 ms</span><span class="wf"><i style="left:12%;width:11%"></i></span></div>
+          <div class="r fail"><span>charge?invoice=INV-2041</span><span>404</span><span>61 ms</span><span class="wf"><i style="left:78%;width:8%"></i></span></div>
+        </figure>
+      </div>
+    </section>
+
+    <section class="wrap ability" id="flows" aria-labelledby="h-flows">
+      <div class="text">
+        <h2 id="h-flows">Steps that write their own captions</h2>
+        <p>Start a flow and press one key per step. Prism notes what you clicked and typed in between, and turns it into captions anyone can follow.</p>
+        <ul>
+          <li>Share the whole flow as one tall image, a GIF, numbered steps or a PDF</li>
+          <li>Errors on screen are noted on the step they appeared in</li>
+          <li>Passwords and personal details are never recorded</li>
+        </ul>
+      </div>
+      <figure class="mock" aria-label="A flow of three steps">
+        <ol class="steps">
+          <li><div class="shot"></div><p>Went to <b>/invoices</b></p></li>
+          <li><div class="shot"></div><p>Selected <b>INV-2041</b></p></li>
+          <li><div class="shot"></div><p>Clicked <b>Pay selected</b>; the page showed “Payment failed”</p></li>
+        </ol>
+      </figure>
+    </section>
+
+    <section class="wrap ability flip" id="recording" aria-labelledby="h-rec">
+      <div class="text">
+        <h2 id="h-rec">When it has to move</h2>
+        <p>Record the tab with its sound, your voice, and your face in a small bubble. Up to five minutes, so it stays easy to share.</p>
+        <ul>
+          <li>Trim the start and end, then save an MP4 or a GIF</li>
+          <li>Turn any frame into a screenshot you can mark up</li>
+          <li>The controls stay on the toolbar, so nothing of Prism shows in the video</li>
+        </ul>
+      </div>
+      <figure class="mock player" aria-label="A tab recording">
+        <div class="frame"></div>
+        <span class="cam"></span>
+        <div class="controls"><span class="play">▶</span><span>0:42 / 1:18</span><span class="track"><i></i><b style="left:18%"></b><b style="left:78%"></b></span></div>
+      </figure>
+    </section>
+
+    <section class="wrap facts" id="privacy" aria-labelledby="h-private">
+      <div class="text">
+        <h2 id="h-private">Everything stays on your computer</h2>
+        <p>Prism has no servers. Your captures live in your browser’s Library, searchable by the words inside them, and leave only when you copy, save or drag them.</p>
+        <p><a href="/privacy">Read the privacy policy</a></p>
+      </div>
+      <dl>
+        <dt>Account</dt><dd>None. Install it and press the shortcut.</dd>
+        <dt>Uploads</dt><dd>None. Sharing is copy, save or drag.</dd>
+        <dt>Tracking</dt><dd>None. No analytics, no ads.</dd>
+        <dt>Secrets</dt><dd>API keys and tokens are hidden automatically; passwords are never recorded.</dd>
+        <dt>Website access</dt><dd>Asked once, only when a flow or the camera bubble needs to follow you across pages.</dd>
+        <dt>Console and network</dt><dd>Read only on a tab where you’ve opened DevTools, at the moment you take a screenshot.</dd>
+      </dl>
+    </section>
+
+    <section class="wrap facts" id="keys" aria-labelledby="h-keys">
+      <div class="text">
+        <h2 id="h-keys">Four keys to remember</h2>
+        <p>On a Mac, Alt is the Option key. Change any of them at chrome://extensions/shortcuts.</p>
+      </div>
+      <table class="keys">
+        <tr><td><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd></td><td>Capture: drag an area, click an element, or press Enter for the visible page</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>R</kbd></td><td>Capture the same area again</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd></td><td>Start or stop a flow</td></tr>
+        <tr><td><kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>V</kbd></td><td>Start or stop recording this tab</td></tr>
+      </table>
+    </section>
+
+    <section class="wrap closing" aria-labelledby="h-close">
+      <h2 id="h-close">Your next bug report, in one paste.</h2>
+      <div class="cta">
+        <a class="button" data-store href="https://chromewebstore.google.com/"><img src="/icon.png" alt="">Add to Chrome, it’s free</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="wrap foot">
+    <span>© 2026 Craskey. Prism is free.</span>
+    <nav aria-label="Footer">
+      <a href="/privacy">Privacy</a>
+      <a href="mailto:admin@craskey.com">Contact</a>
+    </nav>
+  </footer>
+</body>
+</html>

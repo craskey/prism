@@ -6,7 +6,8 @@ export default defineConfig({
   modules: ['@wxt-dev/module-svelte'],
   manifest: ({ mode }) => ({
     name: 'Prism',
-    description: 'Beyond pixels.',
+    // The store's one-line summary (≤ 132 characters). The tagline "Beyond pixels." lives on the website.
+    description: 'Screenshots, step-by-step flows and tab recordings, with console and network. For developers and QA. Local and private.',
     permissions: [
       'activeTab',
       'scripting',

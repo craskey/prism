@@ -1,0 +1,1037 @@
+/* Prism website. One family (Schibsted Grotesk), a cool optical white, and the spectrum used only where
+   light passes through the prism. */
+
+:root {
+  --paper: #f5f6fa;
+  --ink: #15161d;
+  --graphite: #5a5e6e;
+  --rule: #dfe2ec;
+  --signal: #3f55e0;
+  --signal-ink: #ffffff;
+  --cyan: #3ccbf4;
+  --blue: #4f6bff;
+  --violet: #8b5cf6;
+  --red: #d93636;
+  --amber: #b7791f;
+  --surface: #ffffff;
+  --shadow: 0 1px 2px rgba(21, 22, 29, 0.06), 0 12px 32px rgba(21, 22, 29, 0.08);
+  --font: 'Schibsted Grotesk', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --code: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --measure: 34rem;
+  --gutter: clamp(16px, 5vw, 72px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #0f1016;
+    --ink: #ececf1;
+    --graphite: #9a9eb0;
+    --rule: #262835;
+    --signal: #6b8aff;
+    --signal-ink: #0e0e12;
+    --surface: #181a23;
+    --red: #ff6b6b;
+    --amber: #f5b14c;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.45);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: 400 1.0625rem/1.6 var(--font);
+  -webkit-font-smoothing: antialiased;
+}
+
+a {
+  color: var(--signal);
+  text-underline-offset: 0.18em;
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.wrap {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 0 var(--gutter);
+}
+
+/* ── header ───────────────────────────────────────────────────────────────── */
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-top: 22px;
+  padding-bottom: 22px;
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 1.125rem;
+}
+
+.mark img {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.mark small {
+  font-weight: 400;
+  color: var(--graphite);
+  font-size: 0.875rem;
+}
+
+.top nav {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  font-size: 0.9375rem;
+}
+
+.top nav a:not(.button) {
+  color: var(--graphite);
+  text-decoration: none;
+}
+
+.top nav a:not(.button):hover {
+  color: var(--ink);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0.7em 1.2em;
+  border-radius: 10px;
+  background: var(--signal);
+  color: var(--signal-ink);
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+.button:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--signal) 35%, transparent);
+}
+
+.button img {
+  width: 18px;
+  height: 18px;
+}
+
+.button.small {
+  padding: 0.5em 0.95em;
+  font-size: 0.9375rem;
+}
+
+/* ── hero ─────────────────────────────────────────────────────────────────── */
+
+.hero {
+  padding-top: clamp(40px, 8vw, 96px);
+  padding-bottom: clamp(48px, 8vw, 104px);
+}
+
+.hero h1 {
+  margin: 0;
+  font-size: clamp(3.25rem, 10vw, 7.5rem);
+  line-height: 0.95;
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  /* Light through glass: the edges split into the spectrum. */
+  text-shadow:
+    -0.02em 0 0 color-mix(in srgb, var(--cyan) 45%, transparent),
+    0.02em 0 0 color-mix(in srgb, var(--violet) 45%, transparent);
+}
+
+.hero .lede {
+  max-width: var(--measure);
+  margin: 28px 0 0;
+  font-size: clamp(1.125rem, 2.2vw, 1.3125rem);
+  line-height: 1.55;
+  color: var(--graphite);
+}
+
+.hero .lede strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+  margin-top: 32px;
+}
+
+.cta p {
+  margin: 0;
+  font-size: 0.9375rem;
+  color: var(--graphite);
+}
+
+/* The dispersion: one capture goes in, its layers come out. */
+.dispersion {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(110px, 0.45fr) minmax(0, 1fr);
+  align-items: center;
+  margin-top: clamp(48px, 7vw, 80px);
+}
+
+.capture {
+  position: relative;
+  z-index: 2;
+  background: var(--surface);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #1b1d2a;
+}
+
+@media (prefers-color-scheme: dark) {
+  .capture {
+    background: #ffffff;
+  }
+}
+
+.capture .bar {
+  display: flex;
+  gap: 6px;
+  padding: 9px 12px;
+  background: #eef0f6;
+}
+
+.capture .bar i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #d5d8e3;
+}
+
+.capture .app {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  min-height: 210px;
+}
+
+.capture .side {
+  background: #12131c;
+  padding: 12px 10px;
+}
+
+.capture .side b {
+  display: block;
+  height: 8px;
+  margin-bottom: 9px;
+  border-radius: 3px;
+  background: #2a2c40;
+}
+
+.capture .side b:first-child {
+  width: 70%;
+  background: #34d399;
+}
+
+.capture .main {
+  position: relative;
+  padding: 14px 16px;
+}
+
+.capture h3 {
+  margin: 0 0 10px;
+  font-size: 14px;
+}
+
+.capture .row {
+  display: grid;
+  grid-template-columns: 1.2fr 1.4fr 0.8fr 0.9fr;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid #eef0f5;
+  font-variant-numeric: tabular-nums;
+}
+
+.capture .pill {
+  justify-self: start;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.pill.paid {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.pill.due {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.capture .toast {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: #1b1d2a;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.2);
+}
+
+.capture .toast b {
+  color: #fca5a5;
+}
+
+/* Prism annotations on the capture. */
+.capture .note-box {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 182px;
+  height: 40px;
+  border: 2.5px solid #ff3b30;
+  border-radius: 6px;
+}
+
+.capture .step {
+  position: absolute;
+  right: 14px;
+  top: 10px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #ff3b30;
+  color: #fff;
+  font: 700 11px/20px var(--font);
+  text-align: center;
+  box-shadow: 0 0 0 2px #fff;
+}
+
+.prism-glass {
+  position: relative;
+  z-index: 1;
+  height: 100%;
+  min-height: 260px;
+}
+
+.prism-glass svg {
+  position: absolute;
+  inset: -40px -10px;
+  width: calc(100% + 20px);
+  height: calc(100% + 80px);
+  overflow: visible;
+}
+
+.layers {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.layers li {
+  display: grid;
+  grid-template-columns: 4px 1fr;
+  gap: 12px;
+  align-items: start;
+  padding: 11px 14px;
+  background: var(--surface);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  font-size: 0.9375rem;
+  line-height: 1.4;
+}
+
+.layers li::before {
+  content: '';
+  width: 4px;
+  height: 100%;
+  min-height: 34px;
+  border-radius: 2px;
+  background: var(--c);
+}
+
+.layers b {
+  display: block;
+  font-weight: 600;
+}
+
+.layers span {
+  color: var(--graphite);
+  font-size: 0.875rem;
+}
+
+.layers code {
+  font: 0.8125rem/1.4 var(--code);
+  color: var(--red);
+}
+
+/* One orchestrated moment: the beam enters, then the layers appear in spectrum order. */
+@media (prefers-reduced-motion: no-preference) {
+  .beam-in {
+    stroke-dasharray: 400;
+    stroke-dashoffset: 400;
+    animation: draw 700ms 200ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+  }
+  .beam-out {
+    opacity: 0;
+    animation: show 500ms 800ms ease forwards;
+  }
+  .layers li {
+    opacity: 0;
+    transform: translateX(-8px);
+    animation: arrive 420ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+    animation-delay: calc(950ms + var(--i) * 110ms);
+  }
+}
+
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes arrive {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── capabilities ─────────────────────────────────────────────────────────── */
+
+.ability {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: clamp(28px, 6vw, 88px);
+  align-items: center;
+  padding-top: clamp(56px, 8vw, 96px);
+  padding-bottom: clamp(56px, 8vw, 96px);
+  border-top: 1px solid var(--rule);
+}
+
+.ability.flip {
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+}
+
+.ability.flip .text {
+  order: 2;
+}
+
+.ability h2 {
+  margin: 0;
+  font-size: clamp(1.75rem, 3.6vw, 2.5rem);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.ability .text > p {
+  max-width: var(--measure);
+  margin: 16px 0 0;
+  color: var(--graphite);
+}
+
+.ability .text ul {
+  max-width: var(--measure);
+  margin: 20px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ability .text li {
+  position: relative;
+  padding: 7px 0 7px 22px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.ability .text li:last-child {
+  border-bottom: 0;
+}
+
+.ability .text li::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 0.95em;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--signal);
+  transform: rotate(45deg);
+}
+
+kbd {
+  display: inline-block;
+  padding: 0.05em 0.4em;
+  border: 1px solid var(--rule);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--surface);
+  font: 600 0.8125em/1.5 var(--font);
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Product mocks. */
+.mock {
+  background: var(--surface);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  overflow: hidden;
+  font-size: 0.8125rem;
+}
+
+.mock .head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--rule);
+  font-weight: 600;
+}
+
+.mock .head .tab {
+  padding: 3px 10px;
+  border-radius: 6px;
+  color: var(--graphite);
+  font-weight: 500;
+}
+
+.mock .head .tab.on {
+  background: color-mix(in srgb, var(--signal) 12%, transparent);
+  color: var(--signal);
+}
+
+.mock .head .count {
+  margin-left: auto;
+  color: var(--red);
+  font-weight: 600;
+}
+
+.console {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 0.78rem/1.5 var(--code);
+}
+
+.console li {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 10px;
+  padding: 7px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+}
+
+.console li:last-child {
+  border-bottom: 0;
+}
+
+.console .err {
+  background: color-mix(in srgb, var(--red) 7%, transparent);
+  color: var(--red);
+}
+
+.console .warn {
+  background: color-mix(in srgb, var(--amber) 9%, transparent);
+  color: var(--amber);
+}
+
+.console .src {
+  color: var(--graphite);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+}
+
+.net {
+  font-variant-numeric: tabular-nums;
+}
+
+.net .r {
+  display: grid;
+  grid-template-columns: 1.6fr 0.5fr 0.6fr 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--rule) 70%, transparent);
+}
+
+.net .r.fail {
+  color: var(--red);
+}
+
+.net .r.th {
+  color: var(--graphite);
+  font-weight: 500;
+}
+
+.net .wf {
+  position: relative;
+  height: 6px;
+}
+
+.net .wf i {
+  position: absolute;
+  top: 0;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--signal);
+  opacity: 0.7;
+}
+
+.net .fail .wf i {
+  background: var(--red);
+}
+
+.stack {
+  display: grid;
+  gap: 14px;
+}
+
+.issue {
+  padding: 12px 14px;
+  font: 0.78rem/1.55 var(--code);
+  color: var(--graphite);
+  white-space: pre-wrap;
+}
+
+.issue b {
+  color: var(--ink);
+}
+
+/* Flow strip. */
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 16px;
+  list-style: none;
+  counter-reset: s;
+}
+
+.steps li {
+  counter-increment: s;
+}
+
+.steps .shot {
+  aspect-ratio: 16 / 10;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+  background:
+    linear-gradient(#e9ebf2, #e9ebf2) 10% 18% / 40% 6% no-repeat,
+    linear-gradient(#eef0f5, #eef0f5) 10% 40% / 80% 5% no-repeat,
+    linear-gradient(#eef0f5, #eef0f5) 10% 55% / 80% 5% no-repeat,
+    linear-gradient(#eef0f5, #eef0f5) 10% 70% / 60% 5% no-repeat,
+    #fff;
+  position: relative;
+}
+
+.steps li:nth-child(3) .shot::after {
+  content: 'Payment failed';
+  position: absolute;
+  right: 8%;
+  bottom: 10%;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #1b1d2a;
+  color: #fca5a5;
+  font-size: 9px;
+  font-weight: 600;
+}
+
+.steps p {
+  margin: 10px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--graphite);
+}
+
+.steps p::before {
+  content: counter(s);
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--signal);
+  color: var(--signal-ink);
+  font-weight: 700;
+  font-size: 0.75rem;
+}
+
+.steps p b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Recording. */
+.player {
+  position: relative;
+}
+
+.player .frame {
+  aspect-ratio: 16 / 9;
+  background:
+    linear-gradient(90deg, #12131c 0 14%, transparent 14%),
+    linear-gradient(#e9ebf2, #e9ebf2) 22% 14% / 30% 5% no-repeat,
+    linear-gradient(#eef0f5, #eef0f5) 22% 32% / 70% 4% no-repeat,
+    linear-gradient(#eef0f5, #eef0f5) 22% 44% / 70% 4% no-repeat,
+    linear-gradient(#eef0f5, #eef0f5) 22% 56% / 50% 4% no-repeat,
+    #fff;
+}
+
+.player .cam {
+  position: absolute;
+  right: 5%;
+  bottom: 26%;
+  width: 18%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 38%, #f3c9a5 0 22%, transparent 23%), radial-gradient(circle at 50% 100%, #5b6ee1 0 42%, transparent 43%), #d8dcf0;
+  box-shadow: 0 0 0 3px #fff, 0 8px 20px rgba(0, 0, 0, 0.2);
+}
+
+.player .controls {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  font: 0.78rem var(--code);
+  color: var(--graphite);
+}
+
+.player .play {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  color: var(--ink);
+}
+
+.player .track {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--paper);
+}
+
+.player .track i {
+  position: absolute;
+  left: 18%;
+  right: 22%;
+  top: 0;
+  bottom: 0;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--signal) 45%, transparent);
+}
+
+.player .track b {
+  position: absolute;
+  top: -5px;
+  width: 8px;
+  height: 18px;
+  border-radius: 3px;
+  background: var(--signal);
+}
+
+/* Editor mock: edit text. */
+.retext {
+  padding: 26px 22px;
+}
+
+.retext .line {
+  font-size: clamp(1.25rem, 2.6vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #15161d;
+  background: #fff;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--rule);
+}
+
+@media (prefers-color-scheme: dark) {
+  .retext .line {
+    background: #fff;
+  }
+}
+
+.retext .old {
+  text-decoration: line-through;
+  text-decoration-color: #ff3b30;
+  text-decoration-thickness: 2px;
+  opacity: 0.45;
+}
+
+.retext .new {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.retext p {
+  margin: 14px 0 0;
+  font-size: 0.875rem;
+  color: var(--graphite);
+}
+
+/* ── privacy + shortcuts ──────────────────────────────────────────────────── */
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  gap: clamp(28px, 6vw, 88px);
+  padding-top: clamp(56px, 8vw, 96px);
+  padding-bottom: clamp(56px, 8vw, 96px);
+  border-top: 1px solid var(--rule);
+}
+
+.facts h2 {
+  margin: 0;
+  font-size: clamp(1.75rem, 3.6vw, 2.5rem);
+  line-height: 1.1;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.facts .text p {
+  max-width: var(--measure);
+  margin: 16px 0 0;
+  color: var(--graphite);
+}
+
+.facts dl {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.45fr) 1fr;
+  margin: 0;
+}
+
+.facts dt,
+.facts dd {
+  margin: 0;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.facts dt {
+  font-weight: 600;
+  padding-right: 18px;
+}
+
+.facts dd {
+  color: var(--graphite);
+}
+
+.keys {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.keys td {
+  padding: 12px 0;
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.keys td:first-child {
+  width: 42%;
+  white-space: nowrap;
+  padding-right: 18px;
+}
+
+.keys td:last-child {
+  color: var(--graphite);
+}
+
+/* ── closing + footer ─────────────────────────────────────────────────────── */
+
+.closing {
+  padding-top: clamp(64px, 10vw, 120px);
+  padding-bottom: clamp(64px, 10vw, 120px);
+  border-top: 1px solid var(--rule);
+}
+
+.closing h2 {
+  margin: 0;
+  max-width: 14ch;
+  font-size: clamp(2.25rem, 6vw, 4rem);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding-top: 28px;
+  padding-bottom: 40px;
+  border-top: 1px solid var(--rule);
+  font-size: 0.875rem;
+  color: var(--graphite);
+}
+
+.foot nav {
+  display: flex;
+  gap: 20px;
+}
+
+.foot a {
+  color: var(--graphite);
+}
+
+/* ── document pages (privacy) ─────────────────────────────────────────────── */
+
+.doc {
+  max-width: 44rem;
+  padding-top: clamp(32px, 6vw, 72px);
+  padding-bottom: 72px;
+}
+
+.doc h1 {
+  margin: 0;
+  font-size: clamp(2.25rem, 5vw, 3.25rem);
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+
+.doc .updated {
+  margin: 12px 0 0;
+  color: var(--graphite);
+}
+
+.doc h2 {
+  margin: 44px 0 0;
+  font-size: 1.375rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.doc p,
+.doc li {
+  color: color-mix(in srgb, var(--ink) 85%, var(--graphite));
+}
+
+.doc ul {
+  padding-left: 1.2em;
+}
+
+.doc li {
+  margin: 6px 0;
+}
+
+.doc table {
+  width: 100%;
+  margin-top: 16px;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+}
+
+.doc th,
+.doc td {
+  text-align: left;
+  vertical-align: top;
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.doc th {
+  font-weight: 600;
+}
+
+/* ── small screens ────────────────────────────────────────────────────────── */
+
+@media (max-width: 880px) {
+  .dispersion {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  /* Stacked, the beam has nowhere to fan out: the layers simply follow the capture. */
+  .prism-glass {
+    display: none;
+  }
+  .layers {
+    margin-top: 18px;
+  }
+  .ability,
+  .facts {
+    grid-template-columns: 1fr;
+  }
+  .ability.flip {
+    grid-template-columns: 1fr;
+  }
+  .ability.flip .text {
+    order: 0;
+  }
+  .top nav a:not(.button) {
+    display: none;
+  }
+}
+
+@media (max-width: 520px) {
+  .steps {
+    grid-template-columns: 1fr;
+  }
+  .facts dl {
+    grid-template-columns: 1fr;
+  }
+  .facts dt {
+    border-bottom: 0;
+    padding-bottom: 0;
+  }
+  .keys td:first-child {
+    white-space: normal;
+  }
+  .capture .row {
+    grid-template-columns: 1fr 1fr 0.8fr;
+  }
+  .capture .row > :nth-child(2) {
+    display: none;
+  }
+}
