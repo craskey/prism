@@ -1,6 +1,6 @@
 # Prism website
 
-Static site: `index.html` (home, with a playable demo driven by `app.js`), `privacy.html` (privacy policy, required by the Chrome Web Store),
+Static site: `index.html` (home; the hero prism is live WebGL in `prism.js`, three.js from jsDelivr), `privacy.html` (privacy policy, required by the Chrome Web Store),
 `styles.css`, icons. No build step. `vercel.json` serves `/privacy` without the `.html`.
 
 ## Deploy to Vercel
