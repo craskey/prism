@@ -38,7 +38,94 @@
         <a class="button" data-store href="https://chromewebstore.google.com/"><img src="/icon.png" alt="">Add to Chrome, it’s free</a>
         <p>Works in Chrome and Edge. No account. Everything stays on your computer.</p>
       </div>
+    </section>
 
+    <!-- The playground: a working, miniature Prism on a fake app. Try it without installing anything. -->
+    <section class="wrap play" id="try" aria-labelledby="h-try">
+      <div class="play-grid">
+        <aside class="guide">
+          <h2 id="h-try">Try it here</h2>
+          <p>A working miniature of Prism on a made-up billing app. Nothing to install.</p>
+          <ol class="tasks" id="tasks">
+            <li data-task="pay"><b>Break something.</b> Click <em>Pay selected</em> in the app.</li>
+            <li data-task="capture"><b>Capture it.</b> Press <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>S</kbd> or the Prism button, then drag over the error.</li>
+            <li data-task="edit"><b>Open it.</b> Click <em>Edit</em> on the thumbnail.</li>
+            <li data-task="inspect"><b>Read the evidence.</b> Open the failed request in the Network tab.</li>
+            <li data-task="retext"><b>Change a word.</b> Click an amount in the screenshot and type.</li>
+          </ol>
+          <button class="reset" id="reset" type="button">Start over</button>
+        </aside>
+
+        <div class="window" id="window">
+          <div class="chrome">
+            <span class="lights"><i></i><i></i><i></i></span>
+            <span class="url">app.northwind.io/invoices</span>
+            <button class="prism-btn" id="prism-btn" type="button" title="Capture (Alt Shift S)" aria-label="Capture with Prism"><img src="/icon.png" alt=""></button>
+          </div>
+          <div class="viewport" id="viewport">
+            <div class="app" id="app">
+              <nav class="app-side"><span class="app-brand"><i></i>Northwind</span><a>Overview</a><a class="on">Invoices</a><a>Customers</a><a>Payouts</a></nav>
+              <div class="app-main">
+                <div class="app-head">
+                  <div><h3>Invoices</h3><small>December 2026, 128 invoices</small></div>
+                  <button type="button" class="app-pay" id="pay">Pay selected</button>
+                </div>
+                <div class="app-stats">
+                  <div><small>Collected</small><b>$84,210</b><span class="up">+12.4%</span></div>
+                  <div><small>Outstanding</small><b>$12,940</b><span>23 invoices</span></div>
+                  <div><small>Overdue</small><b>$3,180</b><span class="down">4 invoices</span></div>
+                </div>
+                <div class="app-table">
+                  <div class="tr th"><span>Invoice</span><span>Customer</span><span>Status</span><span>Amount</span></div>
+                  <div class="tr sel"><span>INV-2041</span><span>Lumen Labs</span><span><i class="pill due">Due</i></span><span class="amt">$4,200.00</span></div>
+                  <div class="tr"><span>INV-2040</span><span>Harbor &amp; Co</span><span><i class="pill paid">Paid</i></span><span class="amt">$1,180.00</span></div>
+                  <div class="tr"><span>INV-2039</span><span>Atlas Freight</span><span><i class="pill late">Overdue</i></span><span class="amt">$2,640.00</span></div>
+                  <div class="tr"><span>INV-2038</span><span>Kite Studio</span><span><i class="pill paid">Paid</i></span><span class="amt">$860.00</span></div>
+                </div>
+                <div class="app-toast" id="toast" role="alert" hidden><b>Payment failed.</b> We couldn’t reach the payment service.</div>
+              </div>
+            </div>
+
+            <!-- Prism's overlay: the frozen frame, dimmed; drag to select. -->
+            <div class="ov" id="overlay" tabindex="-1" aria-label="Prism capture: drag to select" hidden>
+              <div class="ov-sel" id="sel" hidden><span class="ov-size" id="size"></span></div>
+              <div class="ov-bar">Drag to select <span>·</span> <kbd>Enter</kbd> whole page <span>·</span> <kbd>Esc</kbd> cancel</div>
+            </div>
+
+            <!-- The thumbnail after a capture. -->
+            <div class="thumb" id="thumb" hidden>
+              <div class="thumb-img" id="thumb-img"></div>
+              <p class="thumb-status"><b>Copied.</b> Paste anywhere.<span id="thumb-dev"></span></p>
+              <div class="thumb-actions"><button type="button" id="thumb-edit">Edit <kbd>E</kbd></button><button type="button" id="thumb-copy">Copy</button></div>
+            </div>
+
+            <!-- Prism's editor with the console + network drawer. -->
+            <div class="ed" id="editor" hidden>
+              <div class="ed-head">
+                <span class="ed-title"><img src="/icon.png" alt="">Invoices</span>
+                <button type="button" class="ed-badge" id="ed-badge"></button>
+                <button type="button" class="ed-back" id="ed-back">Close</button>
+              </div>
+              <div class="ed-stage"><div class="ed-shot" id="ed-shot"></div></div>
+              <div class="ed-drawer" id="drawer">
+                <div class="dr-tabs" role="tablist">
+                  <button type="button" role="tab" class="on" data-tab="console" aria-selected="true">Console <span id="n-console"></span></button>
+                  <button type="button" role="tab" data-tab="network" aria-selected="false">Network <span id="n-network"></span></button>
+                  <button type="button" class="dr-copy" id="copy-issue">Copy for issue</button>
+                </div>
+                <div class="dr-body" id="dr-console"></div>
+                <div class="dr-body" id="dr-network" hidden></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <p class="play-note" id="play-note" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="wrap layers-section" aria-labelledby="h-layers">
+      <h2 id="h-layers">One capture, five layers</h2>
+      <p class="sub">Light through a prism splits into its colours. A capture through Prism splits into what you need to fix the bug.</p>
       <div class="dispersion" aria-label="One capture, split into its layers">
         <figure class="capture" aria-hidden="true">
           <div class="bar"><i></i><i></i><i></i></div>
@@ -214,5 +301,6 @@
       <a href="mailto:admin@craskey.com">Contact</a>
     </nav>
   </footer>
+  <script src="/app.js" defer></script>
 </body>
 </html>
