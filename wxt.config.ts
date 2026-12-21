@@ -5,9 +5,11 @@ export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-svelte'],
   manifest: ({ mode }) => ({
-    name: 'Prism',
+    // The store name (≤ 75 characters); Chrome shows the short name on the toolbar and in menus.
+    name: 'Prism: Screenshot, Record & Annotate',
+    short_name: 'Prism',
     // The store's one-line summary (≤ 132 characters). The tagline "Beyond pixels." lives on the website.
-    description: 'Screenshots, step-by-step flows and tab recordings, with console and network. For developers and QA. Local and private.',
+    description: 'Screenshots, recordings and step-by-step guides, with the text, console and network behind them. Local and private.',
     permissions: [
       'activeTab',
       'scripting',

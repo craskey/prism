@@ -5,20 +5,20 @@ Paste into the developer console (chrome.google.com/webstore/devconsole). Publis
 
 ## Package
 
-`release/prism-<version>-chrome.zip` (production build: `pnpm build && pnpm zip`). Visibility: **Unlisted**.
+`.output/prism-<version>-chrome.zip` (production build: `npm run zip`). Visibility: **Unlisted**.
 
 ## Store listing
 
-**Name:** Prism
+**Name** (from the manifest): Prism: Screenshot, Record & Annotate
 
 **Summary** (from the manifest, ≤ 132 characters):
-Screenshots, step-by-step flows and tab recordings, with console and network. For developers and QA. Local and private.
+Screenshots, recordings and step-by-step guides, with the text, console and network behind them. Local and private.
 
-**Category:** Developer Tools · **Language:** English
+**Category:** Productivity (Tools) · **Language:** English
 
 **Description:**
 
-Prism captures what happened on a page and hands it to someone, in one paste.
+Prism captures anything on a page, and what's behind it: the words, the steps that led there, and, for developers, the console and network. Paste it anywhere, in one go.
 
 SCREENSHOTS
 • Area, element, visible area, full page and scrolling boxes, from a frozen frame (menus stay open)
@@ -49,7 +49,7 @@ LIBRARY
 ## Privacy
 
 **Single purpose:**
-Capture and share what happened in a browser tab: screenshots, step-by-step flows and tab recordings, optionally with the page's console and network details.
+Capture and share what's on a browser tab: screenshots, step-by-step guides and tab recordings, optionally with the page's console and network details.
 
 **Permission justifications:**
 
@@ -79,6 +79,7 @@ Certify: does not sell data, does not use data for unrelated purposes, not for c
 ## Images
 
 - Icon 128×128: `public/icon/128.png`
-- Screenshots 1280×800 (up to 5): `marketing/store/screenshot-*.png`
+- Screenshots 1280×800 (up to 5): `marketing/store/upload/screenshot-*.png`, in order
+  (rendered by `MARKETING=$PWD/marketing/store npx playwright test e2e/marketing.spec.ts`, then scaled to 1280×800)
 - Small promo tile 440×280: `marketing/store/tile-small.png`
 - Marquee 1400×560 (optional): `marketing/store/marquee.png`
