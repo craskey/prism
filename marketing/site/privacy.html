@@ -8,15 +8,18 @@
   <link rel="icon" href="/favicon.png" type="image/png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-  <header class="wrap top">
-    <a class="mark" href="/"><img src="/icon.png" alt="" width="28" height="28">Prism <small>by Craskey</small></a>
-    <nav aria-label="Main">
-      <a class="button small" data-store href="https://chromewebstore.google.com/">Add to Chrome</a>
-    </nav>
+  <header class="top">
+    <div class="wrap">
+      <a class="mark" href="/"><img src="/icon.png" alt="" width="26" height="26">Prism <small>by Craskey</small></a>
+      <nav aria-label="Main">
+        <a href="/">Home</a>
+        <a class="button small" data-store href="https://chromewebstore.google.com/">Add to Chrome</a>
+      </nav>
+    </div>
   </header>
 
   <main class="wrap">
@@ -40,7 +43,7 @@
       <p>You can delete any capture in the Library. Items in Trash are deleted permanently after 30 days. Removing the extension deletes everything Prism stored.</p>
 
       <h2>Console and network snapshots</h2>
-      <p>When DevTools is open on a tab and you take a screenshot there, Prism keeps that tab’s console messages and network requests as they were at that moment, so you can attach them to a bug report. To read the console exactly, Prism briefly attaches Chrome’s debugger to that tab after the screenshot is taken, then detaches; Chrome shows a notice while it does. Prism never does this on a tab without DevTools open.</p>
+      <p>When DevTools is open on a tab and you take a screenshot there, Prism keeps that tab’s console messages and network requests as they were at that moment, so you can attach them to a report. To read the console exactly, Prism briefly attaches Chrome’s debugger to that tab after the screenshot is taken, then detaches; Chrome shows a notice while it does. Prism never does this on a tab without DevTools open.</p>
       <p>Before anything is stored: cookie and authorization headers are dropped; values in web addresses that look like tokens, keys or passwords are replaced with ****; secrets, email addresses, phone numbers and card numbers in messages and request or response bodies are replaced with ****; and bodies are limited to 64 KB.</p>
 
       <h2>Camera, microphone and recordings</h2>
