@@ -1,7 +1,7 @@
 # Chrome Web Store listing
 
 Paste into the developer console (chrome.google.com/webstore/devconsole). Publisher **Craskey**, contact **admin@craskey.com**;
-`https://prism.craskey.com` is filled in once the website is live.
+website https://prism.craskey.com (Vercel project `prism`, DNS on Vercel).
 
 ## Package
 
