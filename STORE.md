@@ -1,7 +1,7 @@
 # Chrome Web Store listing
 
 Paste into the developer console (chrome.google.com/webstore/devconsole). Publisher **Craskey**, contact **admin@craskey.com**;
-`{{SITE}}` is filled in once the website is live.
+`https://prism.craskey.com` is filled in once the website is live.
 
 ## Package
 
@@ -44,7 +44,7 @@ LIBRARY
 • Every capture, searchable by the text inside it, by site and by date
 • Everything stays on your computer. No account, no cloud, no tracking.
 
-**Support / homepage:** {{SITE}}
+**Support / homepage:** https://prism.craskey.com
 
 ## Privacy
 
@@ -74,7 +74,7 @@ Capture and share what's on a browser tab: screenshots, step-by-step guides and 
 **Data usage:** Prism does not collect or transmit any user data. Screenshots, recordings, console and network snapshots are stored locally in the browser (IndexedDB) and leave the computer only when the user copies, saves or drags them.
 Certify: does not sell data, does not use data for unrelated purposes, not for creditworthiness.
 
-**Privacy policy URL:** {{SITE}}/privacy
+**Privacy policy URL:** https://prism.craskey.com/privacy
 
 ## Images
 
