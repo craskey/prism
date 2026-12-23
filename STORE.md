@@ -3,6 +3,8 @@
 Paste into the developer console (chrome.google.com/webstore/devconsole). Publisher **Craskey**, contact **admin@craskey.com**;
 website https://prism.craskey.com (Vercel project `prism`, DNS on Vercel).
 
+**Listing (approved 2026-12-24, Unlisted):** https://chromewebstore.google.com/detail/prism-screenshot-record-a/jplmdenghpkfljnfophabohheakmepkm
+
 ## Package
 
 `.output/prism-<version>-chrome.zip` (production build: `npm run zip`). Visibility: **Unlisted**.
