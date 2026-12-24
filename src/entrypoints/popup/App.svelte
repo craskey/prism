@@ -14,8 +14,9 @@
   let blockedWhy = $state<string | null>(null); // Chrome doesn't let extensions capture this page
   const blocked = $derived(!!blockedWhy);
   let failure = $state(''); // why the last shortcut capture didn't happen
-  // Shortcuts Chrome didn't give Prism (another extension already uses the keys).
-  let missingKeys = $state<string[]>([]);
+  // Chrome gives no shortcut when another extension already has the keys. Only Capture is flagged:
+  // the others may have been cleared on purpose.
+  let noCaptureKey = $state(false);
   let shortcut = $state(''); // the capture shortcut as you've set it, in Chrome's own notation
   let flowKey = $state('');
   let flow = $state<{ active: boolean; name?: string; steps?: number; allowed?: boolean }>({ active: false });
@@ -105,8 +106,7 @@
   onMount(async () => {
     const commands = await browser.commands.getAll();
     shortcut = commands.find((c) => c.name === 'open-overlay')?.shortcut ?? '';
-    const NAMED: Record<string, string> = { 'open-overlay': 'Capture', 'repeat-capture': 'Capture again', 'toggle-flow': 'Flow', 'toggle-record': 'Record' };
-    missingKeys = commands.filter((c) => c.name && NAMED[c.name] && !c.shortcut).map((c) => NAMED[c.name!]!);
+    noCaptureKey = !shortcut;
     flowKey = commands.find((c) => c.name === 'toggle-flow')?.shortcut ?? '';
     recKey = commands.find((c) => c.name === 'toggle-record')?.shortcut ?? '';
     void getPrefs().then((p) => ((camera = p.recCamera), (mic = p.recMic)));
@@ -130,9 +130,9 @@
 <main>
   <header><img src="/icon/32.png" alt="" width="18" height="18" /> Prism</header>
   {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
-  {#if missingKeys.length && !rec}
+  {#if noCaptureKey && !rec}
     <p class="alert" role="status">
-      {missingKeys.join(', ')} {missingKeys.length === 1 ? 'has' : 'have'} no shortcut: another extension uses the keys.
+      Capture has no keyboard shortcut.
       <button class="link" onclick={() => (browser.tabs.create({ url: 'chrome://extensions/shortcuts' }), window.close())}>Set shortcuts</button>
     </p>
   {/if}

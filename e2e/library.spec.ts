@@ -288,7 +288,8 @@ test('click a picture to see it large; Delete on the card or in the large view m
   await expect(lib.getByText('No captures yet.')).toBeVisible();
   await lib.getByRole('button', { name: /Trash/ }).click();
   await expect(cards(lib)).toHaveCount(2);
-  await lib.screenshot({ path: 'test-results/library-trash.png' });
+  await cards(lib).first().locator('.thumb').click(); // in Trash a picture still opens large, to decide
+  await expect(lib.getByRole('dialog', { name: 'Preview' })).toBeVisible();
 });
 
 test('double-clicking a picture leaves the large view open', async ({ page, prism, context }) => {

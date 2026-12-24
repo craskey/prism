@@ -736,7 +736,7 @@
             <div
               class="thumb"
               class:fit={!['visible', 'full-page', 'scroll', 'delayed', 'video'].includes(c.kind)}
-              onclick={(e) => (e.stopPropagation(), (selectedId = c.id), c.video ? edit(c) : openPreview(c))}
+              onclick={(e) => (e.stopPropagation(), (selectedId = c.id), openPreview(c))}
               onkeydown={() => {}}
               role="presentation"
             >
