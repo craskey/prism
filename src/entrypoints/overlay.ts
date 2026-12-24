@@ -234,7 +234,12 @@ function mount() {
     void (async () => {
       const c = await copied;
       const ms = Math.round(performance.now() - t0);
-      const saved = await save;
+      const saved = await save.catch((e: unknown) => {
+        void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: false, detail: `save failed: ${String(e)}`, url: location.href } });
+        void send({ to: 'bg', type: 'capture-failed', error: String(e) }); // never fail silently
+        return null;
+      });
+      if (!saved) return;
       shutter();
       if (!saved.flowStep) thumb(saved.dataUrl, saved.id, c.ok, saved.hidden); // in a flow the pill shows it
       const extra = saved.hidden ? ` · ${saved.hidden} hidden` : '';
@@ -282,6 +287,7 @@ function mount() {
       } catch (e) {
         rejectBlob(e);
         void send({ to: 'bg', type: 'log', entry: { spike: 'clipboard', ok: false, detail: `full-page failed: ${String(e)}`, url: location.href } });
+        void send({ to: 'bg', type: 'capture-failed', error: String(e) });
       }
     })();
   }

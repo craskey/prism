@@ -9,6 +9,7 @@ import { applyAutoRedact } from '@/lib/redact-apply';
 import { toImage, type Sensitive } from '@/lib/redact';
 import { allText, hideBlurred, type OcrLines } from '@/lib/livetext';
 import { getFlow, putFlow, updateFlow, type Flow, type FlowAction } from '@/lib/flows';
+import { FAILURE_KEY, failureText, type Failure } from '@/lib/blocked';
 
 // captureVisibleTab is limited to 2 calls/second (MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND).
 const CAPTURE_INTERVAL_MS = 510;
@@ -49,7 +50,7 @@ export default defineBackground(() => {
 
   // Automated test build only: lets the harness do what the shortcut would (no human to press it).
   if (import.meta.env.MODE === 'test') {
-    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep, startRecording, stopRecording, pauseRecording, fakeDevtools: (tabId: number, entries: HarEntry[] | null) => (entries ? fakeDevtools.set(tabId, entries) : fakeDevtools.delete(tabId)) } });
+    Object.assign(globalThis, { __prismTest: { openOverlay, repeatLastArea, captureFailed, listLog, latestCapture, store, startFlow, stopFlow, takeStep, undoStep, startRecording, stopRecording, pauseRecording, fakeDevtools: (tabId: number, entries: HarEntry[] | null) => (entries ? fakeDevtools.set(tabId, entries) : fakeDevtools.delete(tabId)) } });
   }
 
   browser.runtime.onMessage.addListener((msg: ToBackground, sender, sendResponse) => {
@@ -249,6 +250,7 @@ async function takeStep(tab: Browser.tabs.Tab) {
     await sendToTab(tab.id!, { type: 'step', snapshot });
   } catch (e) {
     await log({ spike: 'clipboard', ok: false, detail: `Flow step failed: ${String(e)}`, url: tab.url });
+    await captureFailed(tab, e);
   }
 }
 
@@ -455,9 +457,10 @@ async function showBubble(tabId: number, wants: { cam: boolean; mic: boolean }):
   return r;
 }
 
-// A short message on the page, for when a recording can't start.
-async function notice(tabId: number, text: string) {
-  await browser.scripting
+// A short message on the page, for when a recording or a capture can't happen. False when Chrome
+// won't let Prism draw on this page (its own pages, the Web Store), so the caller can say it elsewhere.
+async function notice(tabId: number, text: string): Promise<boolean> {
+  return browser.scripting
     .executeScript({
       target: { tabId },
       args: [text],
@@ -467,10 +470,36 @@ async function notice(tabId: number, text: string) {
         root.innerHTML = `<style>:host{all:initial}div{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;max-width:520px;padding:10px 16px;border-radius:10px;background:#17171D;border:1px solid #26262E;color:#ECECF1;font:500 13px/1.45 -apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.35)}</style><div role="status"></div>`;
         root.querySelector('div')!.textContent = t;
         document.documentElement.append(host);
-        setTimeout(() => host.remove(), 5000);
+        setTimeout(() => host.remove(), 6000);
       },
     })
-    .catch(() => {});
+    .then(() => true, () => false);
+}
+
+// A capture that didn't happen always says why (SPEC §20, 0.5.2). On the page when Prism can draw
+// there; otherwise on the toolbar icon and in the menu, which opens to show it.
+async function captureFailed(tab: Browser.tabs.Tab, error: unknown) {
+  const text = failureText(tab.url, error);
+  if (tab.id && (await notice(tab.id, text))) return;
+  const at = Date.now();
+  await browser.storage.session.set({ [FAILURE_KEY]: { text, tabId: tab.id, at } satisfies Failure });
+  if (tab.id && !(await recSession())) {
+    const tabId = tab.id;
+    await browser.action.setBadgeBackgroundColor({ tabId, color: '#E5484D' });
+    await browser.action.setBadgeText({ tabId, text: '!' });
+    await browser.action.setTitle({ tabId, title: `Prism: ${text}` });
+    setTimeout(() => void clearFailure(tabId, at), 10_000);
+  }
+  await browser.action.openPopup().catch(() => {}); // the menu shows the reason
+}
+
+// Only the failure that was shown (`at`) is cleared, not a newer one.
+async function clearFailure(tabId: number | undefined, at: number) {
+  const now = (await browser.storage.session.get(FAILURE_KEY))[FAILURE_KEY] as Failure | undefined;
+  if (now?.at === at) await browser.storage.session.remove(FAILURE_KEY);
+  if (tabId === undefined) return;
+  await browser.action.setBadgeText({ tabId, text: '' }).catch(() => {});
+  await browser.action.setTitle({ tabId, title: '' }).catch(() => {}); // back to the default title
 }
 async function hideBubble(tabId: number) {
   await browser.scripting.unregisterContentScripts({ ids: [BUBBLE_ID] }).catch(() => {});
@@ -541,6 +570,7 @@ async function openOverlay(tab: Browser.tabs.Tab, t0: number, then?: 'visible' |
     await sendToTab(tab.id!, { type: 'open', snapshot, t0, then });
   } catch (e) {
     await log({ spike: 'latency', ok: false, detail: `Could not open on this page: ${String(e)}`, url: tab.url });
+    await captureFailed(tab, e);
   }
 }
 
@@ -553,6 +583,7 @@ async function repeatLastArea(tab: Browser.tabs.Tab) {
     await sendToTab(tab.id!, { type: 'repeat', snapshot });
   } catch (e) {
     await log({ spike: 'area', ok: false, detail: `Repeat failed: ${String(e)}`, url: tab.url });
+    await captureFailed(tab, e);
   }
 }
 
@@ -577,6 +608,10 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
       return probeFrames(tab.id!);
     case 'log':
       return log(msg.entry);
+    case 'capture-failed':
+      return captureFailed(tab, msg.error);
+    case 'failure-seen':
+      return clearFailure(msg.tabId, msg.at);
     case 'open-capture': {
       // A recording opens in the video page, everything else in the editor.
       const page = (await getCapture(msg.id))?.kind === 'video' ? 'video' : 'editor';

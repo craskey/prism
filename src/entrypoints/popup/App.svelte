@@ -3,6 +3,7 @@
   import { displayTitle, listCaptures, type Capture } from '@/lib/captures';
   import { listFlows } from '@/lib/flows';
   import { getPrefs, setPrefs } from '@/lib/prefs';
+  import { blockedReason, FAILURE_KEY, type Failure } from '@/lib/blocked';
 
   // The toolbar menu. The keyboard shortcut still captures directly; this is for mouse users and
   // for getting back to recent captures and the Library.
@@ -10,7 +11,11 @@
   const RECENT = 4;
   let recent = $state<Capture[]>([]);
   let thumbs = $state<Record<string, string>>({});
-  let blocked = $state(false); // Chrome doesn't let extensions capture this page
+  let blockedWhy = $state<string | null>(null); // Chrome doesn't let extensions capture this page
+  const blocked = $derived(!!blockedWhy);
+  let failure = $state(''); // why the last shortcut capture didn't happen
+  // Shortcuts Chrome didn't give Prism (another extension already uses the keys).
+  let missingKeys = $state<string[]>([]);
   let shortcut = $state(''); // the capture shortcut as you've set it, in Chrome's own notation
   let flowKey = $state('');
   let flow = $state<{ active: boolean; name?: string; steps?: number; allowed?: boolean }>({ active: false });
@@ -100,6 +105,8 @@
   onMount(async () => {
     const commands = await browser.commands.getAll();
     shortcut = commands.find((c) => c.name === 'open-overlay')?.shortcut ?? '';
+    const NAMED: Record<string, string> = { 'open-overlay': 'Capture', 'repeat-capture': 'Capture again', 'toggle-flow': 'Flow', 'toggle-record': 'Record' };
+    missingKeys = commands.filter((c) => c.name && NAMED[c.name] && !c.shortcut).map((c) => NAMED[c.name!]!);
     flowKey = commands.find((c) => c.name === 'toggle-flow')?.shortcut ?? '';
     recKey = commands.find((c) => c.name === 'toggle-record')?.shortcut ?? '';
     void getPrefs().then((p) => ((camera = p.recCamera), (mic = p.recMic)));
@@ -107,7 +114,10 @@
     if (rec) setInterval(async () => (rec = await browser.runtime.sendMessage({ to: 'bg', type: 'rec-status' })), 1000);
     flow = await browser.runtime.sendMessage({ to: 'bg', type: 'flow-status' });
     const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-    blocked = !tab?.url || !/^(https?|file):/.test(tab.url);
+    blockedWhy = tab?.url ? blockedReason(tab.url) : "Chrome doesn't let extensions capture this page. Try a regular website.";
+    const f = (await browser.storage.session.get(FAILURE_KEY))[FAILURE_KEY] as Failure | undefined;
+    if (f && Date.now() - f.at < 60_000 && (f.tabId === undefined || f.tabId === tab?.id) && f.text !== blockedWhy) failure = f.text;
+    if (f) void browser.runtime.sendMessage({ to: 'bg', type: 'failure-seen', tabId: f.tabId, at: f.at });
     // Screenshots only; flow steps belong to their flow.
     const inFlow = new Set((await listFlows()).filter((f) => !f.deletedAt).flatMap((f) => f.steps.map((s) => s.captureId)));
     recent = (await listCaptures()).filter((c) => !c.deletedAt && !inFlow.has(c.id) && c.kind !== 'video').slice(0, RECENT);
@@ -119,6 +129,13 @@
 
 <main>
   <header><img src="/icon/32.png" alt="" width="18" height="18" /> Prism</header>
+  {#if failure}<p class="alert" role="alert">{failure}</p>{/if}
+  {#if missingKeys.length && !rec}
+    <p class="alert" role="status">
+      {missingKeys.join(', ')} {missingKeys.length === 1 ? 'has' : 'have'} no shortcut: another extension uses the keys.
+      <button class="link" onclick={() => (browser.tabs.create({ url: 'chrome://extensions/shortcuts' }), window.close())}>Set shortcuts</button>
+    </p>
+  {/if}
 
   {#if rec}
   <nav aria-label="Recording">
@@ -184,7 +201,7 @@
         Mic
       </button>
     </div>
-    {#if blocked}<p class="note">Chrome doesn't let extensions capture this page. Try a regular website.</p>{/if}
+    {#if blockedWhy}<p class="note">{blockedWhy}</p>{/if}
   </nav>
 
   <nav aria-label="Flow">
@@ -360,6 +377,22 @@
     height: 28px;
     padding: 0 12px;
     background: var(--surface-2);
+  }
+  .alert {
+    margin: 0 4px 8px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.45;
+    background: color-mix(in srgb, var(--rec) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--rec) 30%, transparent);
+  }
+  button.link {
+    display: inline;
+    height: auto;
+    padding: 0;
+    color: var(--signal);
+    text-decoration: underline;
   }
   .note {
     margin: 4px 8px 2px;

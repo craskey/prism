@@ -38,6 +38,8 @@ export type ToBackground =
   | { to: 'bg'; type: 'full-page'; meta: CaptureMeta; target: ScrollTarget }
   | { to: 'bg'; type: 'probe-frames' }
   | { to: 'bg'; type: 'log'; entry: Omit<SpikeEntry, 'id' | 'at'> }
+  | { to: 'bg'; type: 'capture-failed'; error: string } // the overlay couldn't finish a capture
+  | { to: 'bg'; type: 'failure-seen'; tabId?: number; at: number } // the menu showed why the last capture failed
   | { to: 'bg'; type: 'open-capture'; id: string }
   | { to: 'bg'; type: 'trash'; id: string }
   | { to: 'bg'; type: 'index' } // OCR any capture that hasn't been read yet

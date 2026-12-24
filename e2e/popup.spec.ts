@@ -20,7 +20,7 @@ test('the menu lists recent captures and opens the editor and the Library', asyn
   const menu = await context.newPage();
   await menu.goto(`${ext(prism)}/popup.html`);
   await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2);
-  await expect(menu.getByText("Chrome doesn't let extensions capture this page")).toBeVisible();
+  await expect(menu.getByText(/Chrome doesn't let extensions capture browser pages/)).toBeVisible();
   await expect(menu.getByRole('button', { name: /Visible area/ })).toBeDisabled();
 
   const editor = context.waitForEvent('page');
