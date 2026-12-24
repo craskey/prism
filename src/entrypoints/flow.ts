@@ -206,7 +206,7 @@ function mountPill(initial: State) {
 
   const update = (s: State) => {
     const n = s.steps ?? 0;
-    label.innerHTML = `<b>${escape(s.name || 'Flow')}</b> <span class="muted">· ${n === 0 ? 'no steps yet' : `${n} step${n === 1 ? '' : 's'}`}</span>`;
+    label.innerHTML = `<b>${escape(s.name || 'Flow')}</b> <span class="muted">· ${n === 0 ? 'press + Step at each screen' : `${n} step${n === 1 ? '' : 's'}`}</span>`;
     key.textContent = s.key ?? '';
     key.hidden = !s.key;
     // The step just taken, briefly, with a way to take it back.

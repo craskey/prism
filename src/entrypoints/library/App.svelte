@@ -677,7 +677,8 @@
           <p><strong>Trash is empty.</strong></p>
         {:else if show === 'flows'}
           <p><strong>No flows yet.</strong></p>
-          <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Each <strong>+ Step</strong> adds the page as it is.</p>
+          <p class="muted">A flow is a step-by-step guide: capture each screen, and Prism writes the steps from what you clicked and typed. Share it as one image, a GIF or a PDF.</p>
+          <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>, then press <strong>+ Step</strong> at each screen.</p>
         {:else if show === 'shots' && live.length}
           <p><strong>No screenshots here.</strong></p>
         {:else if show === 'videos'}

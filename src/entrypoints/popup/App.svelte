@@ -209,7 +209,9 @@
         <svg viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="2" /><circle cx="12.5" cy="4" r="2" /><circle cx="12.5" cy="12" r="2" /><path d="M5.5 7.2 10.5 4.8M5.5 8.8l5 2.4" /></svg>
         Start a flow{#if flowKey}<kbd>{flowKey}</kbd>{/if}
       </button>
-      {#if !flow.allowed && !blocked}<p class="note">Flows follow you across pages, so Prism will ask once for access to websites. It only acts while a flow is recording.</p>{/if}
+      <!-- "Flow" alone didn't explain itself to a first user: say what it makes. -->
+      <p class="note">A step-by-step guide: capture each screen, and Prism writes the steps from what you clicked and typed.</p>
+      {#if !flow.allowed && !blocked}<p class="note">It follows you across pages, so Prism asks once for access to websites. It only acts while a flow is recording.</p>{/if}
   </nav>
   {/if}
 
