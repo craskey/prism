@@ -190,3 +190,44 @@ test('a frame adds padding and a background around the export', async ({ page, p
   expect(framed).toEqual({ width: plain.width + pad * 2, height: plain.height + pad * 2 });
   expect(near(await px(page, 0.002, 0.003), [0x5e, 0xe0, 0xff], 24)).toBe(true); // gradient starts cyan
 });
+
+test('Discard changes puts the screenshot back; Done returns to the page it was opened from', async ({ page, prism, context }) => {
+  await page.goto(IFRAME);
+  await prism.open(page);
+  const t = Date.now();
+  await page.keyboard.press('Enter');
+  await prism.waitForLog('clipboard', t);
+  const id = (await prism.sw.evaluate(() => (globalThis as any).__prismTest.latestCapture()))!.id as string;
+  // Opened next to the page, as the thumbnail's Edit does.
+  const opened = context.waitForEvent('page');
+  await prism.sw.evaluate(
+    async ({ url, id }: { url: string; id: string }) => {
+      const [tab] = await (globalThis as any).chrome.tabs.query({ url });
+      await (globalThis as any).chrome.tabs.create({ url: (globalThis as any).chrome.runtime.getURL(`/editor.html#${id}`), openerTabId: tab.id, index: tab.index + 1 });
+    },
+    { url: IFRAME, id },
+  );
+  const editor = await opened;
+  const svg = editor.locator('svg[role="img"]');
+  await svg.waitFor();
+  const layers = () => prism.sw.evaluate(async (cid: string) => {
+    const db: IDBDatabase = await new Promise((r) => { const q = indexedDB.open('prism'); q.onsuccess = () => r(q.result); });
+    const c: any = await new Promise((r) => { const q = db.transaction('captures').objectStore('captures').get(cid); q.onsuccess = () => r(q.result); });
+    return c.edit?.layers?.length ?? 0;
+  }, id);
+  const before = await layers();
+
+  await expect(editor.getByRole('button', { name: 'Discard changes' })).toHaveCount(0); // nothing changed yet
+  const b = (await svg.boundingBox())!;
+  await editor.keyboard.press('b');
+  await drag(editor, { x: b.x + b.width * 0.2, y: b.y + b.height * 0.2 }, { x: b.x + b.width * 0.5, y: b.y + b.height * 0.5 });
+  await expect.poll(layers).toBe(before + 1);
+
+  await editor.getByRole('button', { name: 'Discard changes' }).click();
+  await expect.poll(layers).toBe(before);
+  await expect(editor.getByRole('button', { name: 'Discard changes' })).toHaveCount(0);
+
+  await editor.getByRole('button', { name: 'Done' }).click();
+  await expect.poll(() => editor.isClosed()).toBe(true);
+  expect(await prism.sw.evaluate(async () => (await (globalThis as any).chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0].url)).toBe(IFRAME);
+});

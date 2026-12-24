@@ -84,7 +84,8 @@ async function openPage(path: string, from?: Browser.tabs.Tab, opts: { here?: bo
     return;
   }
   if ((opts.here || opts.leave) && from?.id && isPrismPage(from)) return void (await browser.tabs.update(from.id, { url }));
-  await browser.tabs.create({ url, ...(from?.id && from.index !== undefined && { index: from.index + 1, windowId: from.windowId }) });
+  // openerTabId: so Done on that page returns here.
+  await browser.tabs.create({ url, ...(from?.id && from.index !== undefined && { index: from.index + 1, windowId: from.windowId, openerTabId: from.id }) });
 }
 
 const openLibrary = (from?: Browser.tabs.Tab, leave = false) => openPage('/library.html', from, { here: true, leave, samePage: true });
@@ -692,6 +693,16 @@ async function handle(msg: ToBackground, sender: Browser.runtime.MessageSender) 
     }
     case 'open-library':
       return openLibrary(sender.tab, msg.leave);
+    case 'leave-page': {
+      // Done in the editor: close it and go back to the tab it was opened from; else the Library.
+      const me = sender.tab;
+      if (!me?.id) return;
+      const back = me.openerTabId !== undefined ? await browser.tabs.get(me.openerTabId).catch(() => undefined) : undefined;
+      if (back?.id === undefined) return openLibrary(me, true);
+      await browser.tabs.update(back.id, { active: true });
+      await browser.tabs.remove(me.id);
+      return;
+    }
     case 'open-diagnostics':
       return openPage('/lab.html', sender.tab, { samePage: true });
     case 'ocr-now': {

@@ -133,13 +133,35 @@
     canUndo = undoStack.length > 0;
     canRedo = redoStack.length > 0;
     clearTimeout(persistTimer);
+    persistTimer = setTimeout(persistNow, 300);
+  }
+
+  // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
+  async function persistNow() {
+    clearTimeout(persistTimer);
     const id = capture?.id;
-    // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
-    persistTimer = setTimeout(async () => {
-      if (!id || !img) return;
-      const d = $state.snapshot(doc) as Doc;
-      await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
-    }, 300);
+    if (!id || !img) return;
+    const d = $state.snapshot(doc) as Doc;
+    await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
+  }
+
+  // Edits save as you go, so leaving needs no Save. Discard puts the screenshot back as it was when
+  // this editor opened (secrets Prism hid stay hidden), and is itself undoable.
+  let opened = $state('');
+  const changed = $derived(!!opened && JSON.stringify(doc) !== opened);
+
+  function discard() {
+    if (!changed) return;
+    commit(JSON.parse(opened));
+    selectedId = null;
+    tool = 'select';
+    flash('Changes discarded. ⌘Z brings them back.');
+  }
+
+  // Done: back to where you came from (the page you captured, or the Library), edits kept.
+  async function done() {
+    await persistNow();
+    await browser.runtime.sendMessage({ to: 'bg', type: 'leave-page' });
   }
 
   function undo() {
@@ -699,6 +721,7 @@
       img = await createImageBitmap(c.blob);
       imgUrl = URL.createObjectURL(c.blob);
       doc = (c.edit as Doc | undefined) ?? { layers: [], crop: null };
+      opened = JSON.stringify(doc);
       if (c.ocrLines) ocrLines = c.ocrLines;
       else void loadText(c.id);
       capture = c;
@@ -770,6 +793,9 @@
       <span class="sep"></span>
       <button class="quiet" onclick={() => save()} title="Save PNG (⌘S)">Save</button>
       <button class="primary" onclick={() => copy()} title="Copy image (⌘C)">Copy <kbd>⌘C</kbd></button>
+      <span class="sep"></span>
+      {#if changed}<button class="quiet" onclick={discard} title="Put the screenshot back as it was when you opened it">Discard changes</button>{/if}
+      <button class="quiet" onclick={done} title="Close the editor and go back. Your edits are kept.">Done</button>
     </div>
   </header>
 
