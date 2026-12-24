@@ -280,6 +280,7 @@
   async function openPreview(c: Capture) {
     if (isVideo(c)) return void (c.deletedAt ? flash('Restore it to watch it.') : edit(c));
     previewId = c.id;
+    pvOpenedAt = performance.now();
     selectedId = c.id;
     pvSel = null;
     pvLines = c.ocrLines ?? null;
@@ -287,6 +288,12 @@
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     // Without the frame: the preview lines up with OCR word boxes for Live Text.
     previewUrl = URL.createObjectURL(await rendered(c, false));
+  }
+
+  // The second click of a double-click on a thumbnail lands on the preview's backdrop: keep it open.
+  let pvOpenedAt = 0;
+  function closeFromBackdrop() {
+    if (performance.now() - pvOpenedAt > 400) closePreview();
   }
 
   function closePreview() {
@@ -704,14 +711,14 @@
             {#if f}
             <!-- A flow: a deck of its steps, the first one on top. -->
             {@const first = captureById.get(f.steps[0]!.captureId)}
-            <div class="thumb deck">
+            <div class="thumb deck" onclick={(e) => (e.stopPropagation(), (selectedId = c.id), openFlow(f))} onkeydown={() => {}} role="presentation">
               <i class="back b2"></i><i class="back b1"></i>
               <div class="front">{#if first}<img src={thumbUrl(first)} alt="" loading="lazy" decoding="async" />{/if}</div>
               <span class="kind">Flow · {f.steps.length} step{f.steps.length === 1 ? '' : 's'}</span>
               <div class="hover">
                 <button onclick={(e) => (e.stopPropagation(), copyFlow(f))} title="The whole flow as one image (⌘C)">Copy</button>
                 <button onclick={(e) => (e.stopPropagation(), openFlow(f))}>Open</button>
-                <button onclick={(e) => (e.stopPropagation(), deleteFlow(f))}>Delete</button>
+                <button class="del" onclick={(e) => (e.stopPropagation(), deleteFlow(f))} title="Move to Trash (⌫)" aria-label="Delete"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.6a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.6" /></svg></button>
               </div>
             </div>
             <div class="meta">
@@ -724,7 +731,14 @@
             </div>
             {:else}
             <!-- Page-sized captures fill the card from the top; small ones (elements, areas) sit whole inside it. -->
-            <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed', 'video'].includes(c.kind)}>
+            <!-- Click the picture to see it large (a video: to play it); the hover buttons do the rest. -->
+            <div
+              class="thumb"
+              class:fit={!['visible', 'full-page', 'scroll', 'delayed', 'video'].includes(c.kind)}
+              onclick={(e) => (e.stopPropagation(), (selectedId = c.id), c.video ? edit(c) : openPreview(c))}
+              onkeydown={() => {}}
+              role="presentation"
+            >
               <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
               <span class="kind">{c.video ? `Video · ${clock(c.video.trim ? c.video.trim.end - c.video.trim.start : c.video.duration)}` : (KIND[c.kind] ?? c.kind)}</span>
               {#if c.video}<span class="play-badge" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5.5 4v8l6.5-4z" /></svg></span>{/if}
@@ -736,13 +750,12 @@
                 {:else if c.video}
                   <button onclick={(e) => (e.stopPropagation(), edit(c))}>Open</button>
                   <button onclick={(e) => (e.stopPropagation(), save(c))} title="Save as recorded (⌘S)">Save</button>
+                  <button class="del" onclick={(e) => (e.stopPropagation(), toTrash(c))} title="Move to Trash (⌫)" aria-label="Delete"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.6a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.6" /></svg></button>
                 {:else}
                   <button onclick={(e) => (e.stopPropagation(), copy(c))}>Copy</button>
-                  <button onclick={(e) => (e.stopPropagation(), copyText(c))} title="Copy the text in this capture (⇧⌘C)">Text</button>
                   <button onclick={(e) => (e.stopPropagation(), edit(c))}>Edit</button>
-                  <button onclick={(e) => (e.stopPropagation(), openPreview(c))} aria-label="Preview">
-                    <svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>
-                  </button>
+                  <button onclick={(e) => (e.stopPropagation(), openPreview(c))} title="See it large (Space)">Preview</button>
+                  <button class="del" onclick={(e) => (e.stopPropagation(), toTrash(c))} title="Move to Trash (⌫)" aria-label="Delete"><svg viewBox="0 0 16 16"><path d="M2.5 4.5h11M6 4.5V3h4v1.5M4 4.5l.7 8.6a1 1 0 0 0 1 .9h4.6a1 1 0 0 0 1-.9l.7-8.6" /></svg></button>
                 {/if}
               </div>
             </div>
@@ -783,7 +796,7 @@
 </div>
 
 {#if preview}
-  <div class="preview" role="dialog" aria-label="Preview" onclick={closePreview} onkeydown={() => {}} tabindex="-1" transition:fade={{ duration: 120 }}>
+  <div class="preview" role="dialog" aria-label="Preview" onclick={closeFromBackdrop} onkeydown={() => {}} tabindex="-1" transition:fade={{ duration: 120 }}>
     <figure onclick={(e) => e.stopPropagation()} onkeydown={() => {}} role="presentation" transition:scale={{ start: 0.98, duration: 160, opacity: 1 }}>
       {#if previewUrl}
         <!-- The rendered image sits at its crop position, so OCR word boxes (original pixels) line up. -->
@@ -818,6 +831,7 @@
           {/if}
           <button class="quiet" onclick={() => copy(preview)}>Copy image</button>
           <button class="quiet" onclick={() => save(preview)}>Save <kbd>⌘S</kbd></button>
+          <button class="quiet" onclick={() => { const c = preview; closePreview(); void toTrash(c); }} title="Move to Trash (⌫)">Delete</button>
           <button class="primary" onclick={() => edit(preview)}>Edit <kbd>E</kbd></button>
         </div>
       </figcaption>
@@ -1366,6 +1380,27 @@
   }
   .hover button:hover {
     background: rgba(14, 14, 18, 0.95);
+  }
+  .hover button.del {
+    padding: 0 7px;
+  }
+  .hover button.del svg {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .hover button.del:hover {
+    background: #c4313a;
+  }
+  .thumb {
+    cursor: zoom-in;
+  }
+  .thumb.deck {
+    cursor: pointer;
   }
   .meta {
     display: flex;

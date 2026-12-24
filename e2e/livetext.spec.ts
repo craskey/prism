@@ -80,13 +80,13 @@ test('editor: ⇧⌘C copies all the text in the capture', async ({ page, prism,
   expect(text.toLowerCase()).toContain('child button');
 });
 
-test('library: "Text" on a card copies its text, even right after capture', async ({ page, prism, context }) => {
+test('library: "Copy text" in the large view copies its text, even right after capture', async ({ page, prism, context }) => {
   await capture(page, prism);
   const lib = await context.newPage();
   await lib.goto(`${ext(prism)}/library.html`);
   const card = lib.getByRole('option').first();
-  await card.hover();
-  await card.getByRole('button', { name: 'Text' }).click();
+  await card.locator('.thumb').click(); // the large view
+  await lib.getByRole('dialog').getByRole('button', { name: /Copy text/ }).click();
   await expect(lib.getByRole('status')).toHaveText('Text copied.', { timeout: 60_000 });
   expect((await readClipboard(page)).toLowerCase()).toContain('hover');
 });

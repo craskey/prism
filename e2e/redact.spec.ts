@@ -137,8 +137,8 @@ test('Live Text never copies text that sits under a blur', async ({ page, prism,
   const lib = await context.newPage();
   await lib.goto(`${ext(prism)}/library.html`);
   const card = lib.getByRole('option').first();
-  await card.hover();
-  await card.getByRole('button', { name: 'Text' }).click();
+  await card.locator('.thumb').click(); // the large view
+  await lib.getByRole('dialog').getByRole('button', { name: /Copy text/ }).click();
   await expect(lib.getByRole('status')).toHaveText('Text copied.', { timeout: 60_000 });
   await page.bringToFront();
   const text = await page.evaluate(() => navigator.clipboard.readText());

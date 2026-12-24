@@ -269,3 +269,31 @@ test('group by date or site, remembered', async ({ page, prism, context }) => {
   await expect(lib.getByRole('menuitemradio', { name: 'Site' })).toHaveCount(0);
   await expect(lib.getByRole('menuitemradio', { name: 'Date' })).toHaveAttribute('aria-checked', 'true');
 });
+
+test('click a picture to see it large; Delete on the card or in the large view moves it to Trash', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  await page.waitForTimeout(600);
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await expect(cards(lib)).toHaveCount(2);
+
+  await cards(lib).first().locator('.thumb').click();
+  await expect(lib.getByRole('dialog', { name: 'Preview' })).toBeVisible();
+  await lib.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(lib.getByRole('dialog')).toHaveCount(0);
+  await expect(cards(lib)).toHaveCount(1);
+
+  await cards(lib).first().hover();
+  await cards(lib).first().getByRole('button', { name: 'Delete' }).click();
+  await expect(lib.getByText('No captures yet.')).toBeVisible();
+  await lib.getByRole('button', { name: /Trash/ }).click();
+  await expect(cards(lib)).toHaveCount(2);
+  await lib.screenshot({ path: 'test-results/library-trash.png' });
+});
+
+test('double-clicking a picture leaves the large view open', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  await cards(lib).first().locator('.thumb').dblclick();
+  await expect(lib.getByRole('dialog', { name: 'Preview' })).toBeVisible();
+});
