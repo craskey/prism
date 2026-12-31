@@ -1,6 +1,6 @@
 // Zooming the viewer's image, and moving around it.
 
-import { clampZoom, fitScale } from '@/lib/fit';
+import { clampZoom, fitScale, pinchFactor } from '@/lib/fit';
 import type { View } from './viewer';
 
 export type Point = { x: number; y: number }; // in the window, like clientX / clientY
@@ -22,6 +22,18 @@ export function zoomTo(view: View, zoom: number, point = windowCenter()) {
   scrollSpotTo(view, spot, point);
 }
 
+// Chrome sends a trackpad pinch as many small wheel events with ctrlKey set, the same as Ctrl + wheel.
+const isPinch = (e: WheelEvent) => e.ctrlKey;
+
+export function pinchToZoom(view: View) {
+  const onWheel = (e: WheelEvent) => {
+    if (!isPinch(e)) return;
+    e.preventDefault(); // or the browser zooms the whole page
+    zoomTo(view, view.zoom * pinchFactor(e.deltaY), { x: e.clientX, y: e.clientY });
+  };
+  view.el.addEventListener('wheel', onWheel, { passive: false });
+}
+
 const windowCenter = (): Point => ({ x: innerWidth / 2, y: innerHeight / 2 });
 
 // Where a point is in the image, from 0 (left, top) to 1 (right, bottom).
@@ -36,6 +48,7 @@ function scrollSpotTo({ canvas, scroll }: View, spot: Point, point: Point) {
   scroll.scrollTop += box.top + spot.y * box.height - point.y;
 }
 
+// By the percentage on screen: a pinch can stop at 100.2%, which looks like 100% and acts like it.
 const percent = (view: View) => Math.round(view.zoom * 100);
 const isZoomed = (view: View) => percent(view) > 100;
 
@@ -89,7 +102,7 @@ export function dragToMove({ canvas, scroll }: View): () => boolean {
 
 export function keepPageStill({ el, scroll }: View) {
   const onWheel = (e: WheelEvent) => {
-    if (!canScroll(scroll, e)) e.preventDefault();
+    if (!isPinch(e) && !canScroll(scroll, e)) e.preventDefault();
   };
   el.addEventListener('wheel', onWheel, { passive: false });
 }

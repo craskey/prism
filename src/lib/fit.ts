@@ -15,7 +15,17 @@ export function fitScale(image: Size, room: Size): number {
 
 const MAX_ZOOM = 8;
 
-// Between "fits the window" (1) and 8 times that. Rounded, so zooming in and back out lands on exactly 1.
+// Between "fits the window" (1) and 8 times that. Rounded finely: a slow pinch is many tiny steps,
+// and rounding to whole percents would lose them.
 export function clampZoom(zoom: number): number {
-  return Math.min(MAX_ZOOM, Math.max(1, Math.round(zoom * 100) / 100));
+  return Math.min(MAX_ZOOM, Math.max(1, Math.round(zoom * 10_000) / 10_000));
+}
+
+const PINCH_SPEED = 0.01;
+const MAX_WHEEL_STEP = 25; // a mouse wheel sends about 100 per notch, a trackpad pinch only a few
+
+// What a pinch (or Ctrl + wheel) step multiplies the zoom by: above 1 zooms in, below 1 zooms out.
+export function pinchFactor(deltaY: number): number {
+  const step = Math.max(-MAX_WHEEL_STEP, Math.min(MAX_WHEEL_STEP, deltaY));
+  return Math.exp(-step * PINCH_SPEED);
 }

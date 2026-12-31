@@ -193,3 +193,34 @@ test('+ and - zoom, 0 resets, and it never goes below 100%', async ({ page, pris
   await page.keyboard.press('0');
   expect(await zoom()).toBe('100%');
 });
+
+test('a pinch zooms towards the pointer, and the browser does not zoom the page', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await page.evaluate(() => {
+    (window as any).wheels = [];
+    addEventListener('wheel', (e) => (window as any).wheels.push(e.defaultPrevented));
+  });
+  await capture(page, prism);
+  await view(page, prism);
+  await page.mouse.click(640, 400); // zoomed, so there is room to scroll both ways
+  const at = { x: 500, y: 300 };
+  const before = await look(page, prism);
+
+  // Chrome sends a pinch as wheel events with ctrlKey.
+  await page.mouse.move(at.x, at.y);
+  await page.keyboard.down('Control');
+  // The test browser halves wheel distances on a 2× screen: the page gets -4 each time.
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -8);
+  await expect.poll(async () => (await look(page, prism)).zoom).toBe('298%'); // 200% × e^0.4
+  const after = await look(page, prism);
+  const now = { x: after.left + ((at.x - before.left) / before.width) * after.width, y: after.top + ((at.y - before.top) / before.height) * after.height };
+  expect(Math.abs(now.x - at.x)).toBeLessThan(5); // each step may round by part of a pixel
+  expect(Math.abs(now.y - at.y)).toBeLessThan(5);
+
+  for (let i = 0; i < 10; i++) await page.mouse.wheel(0, 100);
+  await expect.poll(async () => (await look(page, prism)).zoom).toBe('100%');
+  await page.keyboard.up('Control');
+  const wheels = await page.evaluate(() => (window as any).wheels as boolean[]);
+  expect(wheels.length).toBeGreaterThan(0);
+  expect(wheels).not.toContain(false);
+});

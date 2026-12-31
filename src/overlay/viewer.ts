@@ -1,6 +1,6 @@
 // The viewer: a click on a thumbnail shows the capture large, on this page. Just for looking.
 
-import { dragToMove, keepPageStill, resetZoom, resizeImage, toggleZoom, zoomIn, zoomOut } from './zoom';
+import { dragToMove, keepPageStill, pinchToZoom, resetZoom, resizeImage, toggleZoom, zoomIn, zoomOut } from './zoom';
 
 // What is on screen while a capture is shown large.
 export type View = {
@@ -43,6 +43,7 @@ export function createViewer({ after, isPaused, onEdit }: Options) {
 
   function listenToMouse(view: View) {
     keepPageStill(view);
+    pinchToZoom(view);
     const wasDragged = dragToMove(view);
     view.canvas.addEventListener('click', (e) => {
       if (!wasDragged()) toggleZoom(view, { x: e.clientX, y: e.clientY });
