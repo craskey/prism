@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
   import { displayTitle, fileName, getCapture, latestCapture, makeThumb, saveEdit, setTitle, type Capture } from '@/lib/captures';
+  import BackToLibrary from '@/components/BackToLibrary.svelte';
   import { saveImage } from '@/lib/download';
   import { forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
   import DevPanel from '@/editor/DevPanel.svelte';
@@ -121,6 +122,7 @@
 
   const snap = () => JSON.stringify($state.snapshot(doc));
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
+  let saving = Promise.resolve();
 
   function commit(next: Doc) {
     undoStack.push(snap());
@@ -134,12 +136,26 @@
     canRedo = redoStack.length > 0;
     clearTimeout(persistTimer);
     const id = capture?.id;
-    // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
-    persistTimer = setTimeout(async () => {
-      if (!id || !img) return;
-      const d = $state.snapshot(doc) as Doc;
-      await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
-    }, 300);
+    persistTimer = setTimeout(() => persist(id), 300);
+  }
+
+  function persist(id?: string) {
+    clearTimeout(persistTimer);
+    persistTimer = undefined;
+    saving = saveDoc(id);
+  }
+
+  // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
+  async function saveDoc(id?: string) {
+    if (!id || !img) return;
+    const d = $state.snapshot(doc) as Doc;
+    await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
+  }
+
+  // Before leaving the page: don't wait for the timer, or the last edit is lost.
+  async function saveNow() {
+    if (persistTimer !== undefined) persist(capture?.id);
+    await saving;
   }
 
   function undo() {
@@ -728,7 +744,7 @@
 <div class="app" class:dev-open={devOpen && !!capture?.dev}>
   <header>
     <div class="title">
-      <img src="/icon/32.png" alt="" width="20" height="20" />
+      <BackToLibrary before={saveNow} />
       {#if capture}
         <div>
           {#if renaming}
@@ -753,14 +769,13 @@
       {/if}
     </div>
     <div class="actions">
-      <button class="quiet" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' })} title="Open Library">Library</button>
       {#if capture?.dev}
         <button class="quiet devbtn" class:bad={capture.dev.counts.errors || capture.dev.counts.failed} class:on={devOpen} onclick={() => (devOpen = !devOpen)} aria-expanded={devOpen} title="Console and network when this was captured">
           <svg viewBox="0 0 16 16"><path d="M2.5 4.5 6 8l-3.5 3.5M8 12h5.5" /></svg>
           {devLabel}
         </button>
+        <span class="sep"></span>
       {/if}
-      <span class="sep"></span>
       <button class="icon" onclick={undo} disabled={!canUndo} title="Undo (⌘Z)" aria-label="Undo">
         <svg viewBox="0 0 16 16"><path d="M5 4L2 7l3 3M2 7h8a4 4 0 0 1 0 8H7" /></svg>
       </button>

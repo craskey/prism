@@ -5,6 +5,7 @@
   import { caption, getFlow, putFlow, type Flow } from '@/lib/flows';
   import { flowGif, flowHtml, flowMarkdown, renderStep, stitchFlow } from '@/lib/flow-export';
   import { fileName } from '@/lib/captures';
+  import BackToLibrary from '@/components/BackToLibrary.svelte';
   import { saveImage } from '@/lib/download';
   import { forClipboard } from '@/lib/prefs';
 
@@ -128,7 +129,7 @@
 <div class="page">
   <header>
     <div class="title">
-      <img src="/icon/32.png" alt="" width="20" height="20" />
+      <BackToLibrary />
       {#if flow}
         <div>
           {#if renaming}
@@ -155,8 +156,6 @@
     </div>
     {#if flow}
       <div class="actions">
-        <button class="quiet" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' })}>Library</button>
-        <span class="sep"></span>
         <button class="quiet" onclick={() => window.print()} title="Save as a PDF guide">PDF</button>
         <button class="quiet" onclick={saveGif} disabled={makingGif} title="Save the flow as a looping GIF, one step per frame">{makingGif ? 'Making GIF…' : 'GIF'}</button>
         <button class="quiet" onclick={copySteps} title="Numbered steps as text (⇧⌘C)">Copy steps <kbd>⇧⌘C</kbd></button>
@@ -242,12 +241,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-  .sep {
-    width: 1px;
-    height: 20px;
-    background: var(--line);
-    margin: 0 4px;
   }
   button {
     all: unset;

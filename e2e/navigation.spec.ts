@@ -59,6 +59,43 @@ test('from a Prism page, Library opens in that same tab; an open capture is swit
   expect(prismTabs(context, prism, 'editor.html')).toHaveLength(1);
 });
 
+test('the editor, flow and video pages have a way back at the top left', async ({ page, prism, context }) => {
+  await capture(page, prism);
+  const id = await prism.sw.evaluate(async () => (await (globalThis as any).__prismTest.latestCapture()).id);
+
+  // The flow and video don't exist: the way back is there even then.
+  for (const path of [`editor.html#${id}`, 'flow-view.html#none', 'video.html#none']) {
+    const tab = await context.newPage();
+    await tab.goto(`${ext(prism)}/${path}`);
+    const back = tab.getByRole('button', { name: 'Library', exact: true });
+    const box = (await back.boundingBox())!;
+    expect(box.x).toBeLessThan(40);
+    expect(box.y).toBeLessThan(40);
+    await back.click();
+    await expect(tab).toHaveURL(/\/library\.html$/);
+    await tab.close();
+  }
+});
+
+test('going back right after an edit keeps the edit', async ({ page, prism, context }) => {
+  await capture(page, prism);
+  const id = await prism.sw.evaluate(async () => (await (globalThis as any).__prismTest.latestCapture()).id);
+  const editor = await context.newPage();
+  await editor.goto(`${ext(prism)}/editor.html#${id}`);
+  await expect(editor.getByRole('button', { name: 'Undo' })).toBeDisabled();
+  await editor.waitForTimeout(300); // the image is drawn
+
+  await editor.keyboard.press('b');
+  await editor.mouse.move(400, 300);
+  await editor.mouse.down();
+  await editor.mouse.move(600, 420, { steps: 4 });
+  await editor.mouse.up();
+  await editor.evaluate(() => document.querySelector<HTMLButtonElement>('header button')!.click()); // at once
+  await expect(editor).toHaveURL(/\/library\.html$/);
+  const layers = await prism.sw.evaluate(async () => (await (globalThis as any).__prismTest.latestCapture()).edit?.layers.length ?? 0);
+  expect(layers).toBe(1);
+});
+
 test('Camera / Mic toggles: turning one off opens nothing and keeps the other', async ({ prism, context }) => {
   await prism.sw.evaluate(async () => {
     const { prefs = {} } = await chrome.storage.local.get('prefs');
