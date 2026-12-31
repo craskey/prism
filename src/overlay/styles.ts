@@ -107,7 +107,7 @@ export const CSS = /* css */ `
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
 .thumb.out { animation: leave var(--base) var(--ease) forwards; }
 @keyframes leave { to { opacity: 0; transform: translateX(16px); } }
-.thumb canvas { display: block; width: 100%; height: 132px; border-radius: 6px; background: var(--ink); cursor: grab; }
+.thumb canvas { display: block; width: 100%; height: 132px; border-radius: 6px; background: var(--ink); cursor: pointer; }
 .thumb .status { margin: 8px 2px 6px; font-size: 12px; color: var(--muted); }
 .thumb .status b { color: var(--text); font-weight: 500; }
 .thumb .status.fail b { color: var(--fail); }
@@ -128,6 +128,19 @@ export const CSS = /* css */ `
 }
 .menu[hidden] { display: none; }
 .menu button { display: block; width: 100%; text-align: left; padding: 0 10px; }
+
+/* Viewer: a capture shown large, from a click on its thumbnail. */
+.viewer { position: absolute; inset: 0; pointer-events: auto; background: rgba(14,14,18,.85); animation: fade var(--base) var(--ease); }
+.viewer .scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; display: flex; padding: 56px 24px; outline: none; }
+.viewer canvas { display: block; flex: none; margin: auto; border-radius: 6px; box-shadow: 0 8px 24px rgba(0,0,0,.35); }
+.viewer .tools {
+  position: absolute; top: 10px; right: 24px; display: flex; gap: 2px; padding: 3px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+}
+.viewer button { all: unset; cursor: pointer; padding: 0 10px; height: 28px; line-height: 28px; border-radius: 6px; font-weight: 500; }
+.viewer button:hover { background: var(--surface-2); }
+.viewer button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.viewer kbd { font: 10px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--muted); padding: 1px 4px; margin-left: 2px; border: 1px solid var(--line); border-radius: 4px; }
 
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 `;

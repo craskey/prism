@@ -8,6 +8,7 @@ import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
 import { forClipboard } from '@/lib/prefs';
+import { fitScale } from '@/lib/fit';
 import { findAlert, findHeading } from '@/lib/heading';
 import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
 
@@ -601,6 +602,100 @@ function mount() {
 
   window.addEventListener('resize', () => open && close());
 
+  // ── viewer ──────────────────────────────────────────────────────────────────
+  // A click on a thumbnail shows the capture large, on this page: just for looking.
+
+  let viewer: { el: HTMLElement; id: string; layout: () => void } | null = null;
+
+  function openViewer(blob: Blob, id: string, imageScale: number) {
+    closeViewer();
+    const el = createViewerElement();
+    const scroll = el.querySelector<HTMLDivElement>('.scroll')!;
+    const canvas = el.querySelector('canvas')!;
+    const layout = () => fitToWindow(canvas, imageScale);
+
+    void drawImage(canvas, blob).then(layout);
+    listenToViewer(el, scroll);
+
+    viewer = { el, id, layout };
+    thumbs.after(el);
+    scroll.focus(); // so the arrow keys and Page Down scroll it
+  }
+
+  function createViewerElement() {
+    const el = document.createElement('div');
+    el.className = 'viewer';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.setAttribute('aria-label', 'Screenshot');
+    el.innerHTML = `<div class="scroll" tabindex="0"><canvas></canvas></div>
+<div class="tools"><button data-v="edit">Edit <kbd>E</kbd></button><button data-v="close">Close <kbd>esc</kbd></button></div>`;
+    return el;
+  }
+
+  // A canvas, not an <img>: page CSP can block blob: and data: images.
+  async function drawImage(canvas: HTMLCanvasElement, blob: Blob) {
+    const bmp = await createImageBitmap(blob);
+    canvas.width = bmp.width;
+    canvas.height = bmp.height;
+    canvas.getContext('2d')!.drawImage(bmp, 0, 0);
+    bmp.close();
+  }
+
+  function fitToWindow(canvas: HTMLCanvasElement, imageScale: number) {
+    const image = { width: canvas.width / imageScale, height: canvas.height / imageScale };
+    const room = { width: innerWidth - 48, height: innerHeight - 112 }; // minus the .scroll padding
+    const fit = fitScale(image, room);
+    canvas.style.width = `${image.width * fit}px`;
+    canvas.style.height = `${image.height * fit}px`;
+  }
+
+  function listenToViewer(el: HTMLElement, scroll: HTMLElement) {
+    el.addEventListener('click', (e) => {
+      const action = (e.target as Element).closest('button')?.dataset.v;
+      const clickedOutside = e.target === scroll;
+      if (action === 'edit') editViewed();
+      else if (action === 'close' || clickedOutside) closeViewer();
+    });
+    // The page behind stays where it is.
+    const keepPageStill = (e: WheelEvent) => {
+      const canScroll = scroll.scrollHeight > scroll.clientHeight;
+      if (!canScroll) e.preventDefault();
+    };
+    el.addEventListener('wheel', keepPageStill, { passive: false });
+  }
+
+  function closeViewer() {
+    viewer?.el.remove();
+    viewer = null;
+  }
+
+  function editViewed() {
+    if (viewer) void send({ to: 'bg', type: 'open-capture', id: viewer.id });
+    closeViewer();
+  }
+
+  window.addEventListener('resize', () => viewer?.layout());
+
+  // Registered before the thumbnail keys below, so Esc closes the viewer first.
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (!viewer || open || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.stopImmediatePropagation(); // the page's own shortcuts stay quiet
+      if (e.key === 'Escape') closeViewer();
+      else if (e.key.toLowerCase() === 'e') editViewed();
+      else if (e.key === 'Tab') {
+        // Focus stays inside the viewer.
+        const stops = [...viewer.el.querySelectorAll<HTMLElement>('.scroll, button')];
+        const at = stops.indexOf(shadow.activeElement as HTMLElement);
+        stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]!.focus();
+      } else return;
+      e.preventDefault();
+    },
+    true,
+  );
+
   // Right after a capture, while its thumbnail is up: E edits it, L opens the Library, Esc dismisses.
   // Never while the overlay is open or while you're typing in the page.
   const typing = () => {
@@ -657,6 +752,7 @@ function mount() {
       bmp.close();
     });
     canvas.draggable = true;
+    canvas.title = 'Click to view, drag to share';
     canvas.addEventListener('dragstart', (e) => {
       e.dataTransfer!.setData('DownloadURL', `image/png:prism-${Date.now()}.png:${dataUrl}`);
       e.dataTransfer!.effectAllowed = 'copy';
@@ -671,6 +767,7 @@ function mount() {
         status.className = `status${c.ok ? '' : ' fail'}`;
         status.innerHTML = `<b>${c.ok ? 'Copied. Paste anywhere.' : 'Not copied.'}</b>`;
       }
+      if (e.target === canvas) openViewer(blob, id, thumbScale);
       if (t === 'edit') void send({ to: 'bg', type: 'open-capture', id });
       if (t === 'save') void send({ to: 'bg', type: 'download', id, dataUrl });
       if (t === 'more') menu.hidden = !menu.hidden;
@@ -807,6 +904,7 @@ function mount() {
         // Prism must never appear in its own captures, and shown passwords never in anyone's.
         // A recording flow records any typing still in progress before the snapshot.
         close();
+        closeViewer();
         window.__prismFlowFlush?.();
         pill(false);
         maskPasswords();
