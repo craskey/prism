@@ -1,13 +1,6 @@
 <script lang="ts">
   // The way back from the editor, a flow or a video: to all your captures, in the same tab.
-
-  // `before` runs first, for a page with something left to save.
-  let { before }: { before?: () => Promise<void> } = $props();
-
-  async function goBack() {
-    await before?.();
-    await browser.runtime.sendMessage({ to: 'bg', type: 'open-library' });
-  }
+  const goBack = () => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' });
 </script>
 
 <button onclick={goBack} title="Back to all your captures">
