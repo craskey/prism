@@ -8,7 +8,7 @@ import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
 import { forClipboard } from '@/lib/prefs';
-import { fitScale } from '@/lib/fit';
+import { clampZoom, fitScale } from '@/lib/fit';
 import { findAlert, findHeading } from '@/lib/heading';
 import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
 
@@ -605,19 +605,30 @@ function mount() {
   // ── viewer ──────────────────────────────────────────────────────────────────
   // A click on a thumbnail shows the capture large, on this page: just for looking.
 
-  let viewer: { el: HTMLElement; id: string; layout: () => void } | null = null;
+  // `zoom` multiplies the size that fits the window: 1 fits, 2 is twice that.
+  type Viewer = { el: HTMLElement; id: string; zoom: number; layout: () => void };
+  type Point = { x: number; y: number }; // in the window, like clientX / clientY
+  const CLICK_ZOOM = 2;
+  const KEY_ZOOM = 1.25;
+  const DRAG_START = 4; // px the pointer moves before a press counts as a drag, not a click
+
+  let viewer: Viewer | null = null;
 
   function openViewer(blob: Blob, id: string, imageScale: number) {
     closeViewer();
     const el = createViewerElement();
     const scroll = el.querySelector<HTMLDivElement>('.scroll')!;
     const canvas = el.querySelector('canvas')!;
-    const layout = () => fitToWindow(canvas, imageScale);
+    const v: Viewer = { el, id, zoom: 1, layout: () => fitToWindow(canvas, imageScale, v.zoom) };
 
-    void drawImage(canvas, blob).then(layout);
+    void drawImage(canvas, blob).then(v.layout);
     listenToViewer(el, scroll);
+    const wasDragged = dragToMove(canvas, scroll);
+    canvas.addEventListener('click', (e) => {
+      if (!wasDragged()) zoomTo(v.zoom > 1 ? 1 : CLICK_ZOOM, { x: e.clientX, y: e.clientY });
+    });
 
-    viewer = { el, id, layout };
+    viewer = v;
     thumbs.after(el);
     scroll.focus(); // so the arrow keys and Page Down scroll it
   }
@@ -629,7 +640,7 @@ function mount() {
     el.setAttribute('aria-modal', 'true');
     el.setAttribute('aria-label', 'Screenshot');
     el.innerHTML = `<div class="scroll" tabindex="0"><canvas></canvas></div>
-<div class="tools"><button data-v="edit">Edit <kbd>E</kbd></button><button data-v="close">Close <kbd>esc</kbd></button></div>`;
+<div class="tools"><button class="zoom" data-v="reset" title="Reset zoom (0)">100%</button><button data-v="edit">Edit <kbd>E</kbd></button><button data-v="close">Close <kbd>esc</kbd></button></div>`;
     return el;
   }
 
@@ -642,12 +653,61 @@ function mount() {
     bmp.close();
   }
 
-  function fitToWindow(canvas: HTMLCanvasElement, imageScale: number) {
+  function fitToWindow(canvas: HTMLCanvasElement, imageScale: number, zoom: number) {
     const image = { width: canvas.width / imageScale, height: canvas.height / imageScale };
     const room = { width: innerWidth - 48, height: innerHeight - 112 }; // minus the .scroll padding
     const fit = fitScale(image, room);
-    canvas.style.width = `${image.width * fit}px`;
-    canvas.style.height = `${image.height * fit}px`;
+    canvas.style.width = `${image.width * fit * zoom}px`;
+    canvas.style.height = `${image.height * fit * zoom}px`;
+  }
+
+  // Resizes the image, then scrolls so the spot at `point` is back under it.
+  function zoomTo(zoom: number, point: Point = { x: innerWidth / 2, y: innerHeight / 2 }) {
+    if (!viewer) return;
+    const scroll = viewer.el.querySelector<HTMLDivElement>('.scroll')!;
+    const canvas = viewer.el.querySelector('canvas')!;
+    const before = canvas.getBoundingClientRect();
+    // Where the spot is in the image, from 0 (left, top) to 1 (right, bottom).
+    const spot = { x: (point.x - before.left) / before.width, y: (point.y - before.top) / before.height };
+
+    viewer.zoom = clampZoom(zoom);
+    viewer.layout();
+    viewer.el.classList.toggle('zoomed', viewer.zoom > 1);
+    viewer.el.querySelector('.zoom')!.textContent = `${Math.round(viewer.zoom * 100)}%`;
+
+    const after = canvas.getBoundingClientRect();
+    scroll.scrollLeft += after.left + spot.x * after.width - point.x;
+    scroll.scrollTop += after.top + spot.y * after.height - point.y;
+  }
+
+  // Drag the image to move around it. Returns whether the last press was a drag: the browser sends
+  // a click after a drag too, and that one must not zoom.
+  function dragToMove(canvas: HTMLCanvasElement, scroll: HTMLElement) {
+    let from: { x: number; y: number; left: number; top: number } | null = null;
+    let dragged = false;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      dragged = false;
+      from = { x: e.clientX, y: e.clientY, left: scroll.scrollLeft, top: scroll.scrollTop };
+      canvas.setPointerCapture(e.pointerId); // keeps following outside the image
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!from) return;
+      const dx = e.clientX - from.x;
+      const dy = e.clientY - from.y;
+      if (!dragged && Math.hypot(dx, dy) < DRAG_START) return;
+      dragged = true;
+      canvas.classList.add('dragging');
+      scroll.scrollLeft = from.left - dx;
+      scroll.scrollTop = from.top - dy;
+    });
+    const stop = () => {
+      from = null;
+      canvas.classList.remove('dragging');
+    };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+    return () => dragged;
   }
 
   function listenToViewer(el: HTMLElement, scroll: HTMLElement) {
@@ -655,11 +715,13 @@ function mount() {
       const action = (e.target as Element).closest('button')?.dataset.v;
       const clickedOutside = e.target === scroll;
       if (action === 'edit') editViewed();
+      else if (action === 'reset') zoomTo(1);
       else if (action === 'close' || clickedOutside) closeViewer();
     });
     // The page behind stays where it is.
     const keepPageStill = (e: WheelEvent) => {
-      const canScroll = scroll.scrollHeight > scroll.clientHeight;
+      const sideways = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY);
+      const canScroll = sideways ? scroll.scrollWidth > scroll.clientWidth : scroll.scrollHeight > scroll.clientHeight;
       if (!canScroll) e.preventDefault();
     };
     el.addEventListener('wheel', keepPageStill, { passive: false });
@@ -685,6 +747,9 @@ function mount() {
       e.stopImmediatePropagation(); // the page's own shortcuts stay quiet
       if (e.key === 'Escape') closeViewer();
       else if (e.key.toLowerCase() === 'e') editViewed();
+      else if (e.key === '+' || e.key === '=') zoomTo(viewer.zoom * KEY_ZOOM);
+      else if (e.key === '-') zoomTo(viewer.zoom / KEY_ZOOM);
+      else if (e.key === '0') zoomTo(1);
       else if (e.key === 'Tab') {
         // Focus stays inside the viewer.
         const stops = [...viewer.el.querySelectorAll<HTMLElement>('.scroll, button')];

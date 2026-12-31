@@ -12,3 +12,10 @@ export function fitScale(image: Size, room: Size): number {
   const isLongPage = image.height * fitWidth > room.height * LONG_PAGE;
   return isLongPage ? fitWidth : fitBoth;
 }
+
+const MAX_ZOOM = 8;
+
+// Between "fits the window" (1) and 8 times that. Rounded, so zooming in and back out lands on exactly 1.
+export function clampZoom(zoom: number): number {
+  return Math.min(MAX_ZOOM, Math.max(1, Math.round(zoom * 100) / 100));
+}
