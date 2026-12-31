@@ -144,10 +144,21 @@ export async function saveVideo(blob: Blob, meta: Omit<CaptureMeta, 'kind' | 'sc
 export const setVideoTrim = (id: string, trim: { start: number; end: number } | undefined) =>
   update(id, (c) => ({ video: { ...c.video!, trim } }));
 
+// Reads and writes in one transaction, so two changes at once (your edit, and the text OCR just read)
+// can't overwrite each other.
 async function update(id: string, patch: Partial<Capture> | ((c: Capture) => Partial<Capture>)) {
-  const c = await getCapture(id);
-  if (!c) return;
-  await run('readwrite', (s) => s.put({ ...c, ...(typeof patch === 'function' ? patch(c) : patch) }));
+  const db = await open();
+  return new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE, 'readwrite');
+    const store = tx.objectStore(STORE);
+    const read = store.get(id) as IDBRequest<Capture | undefined>;
+    read.onsuccess = () => {
+      const c = read.result;
+      if (c) store.put({ ...c, ...(typeof patch === 'function' ? patch(c) : patch) });
+    };
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
 }
 
 // Newest first. IndexedDB hands back blob references, not bytes, so this stays light.
