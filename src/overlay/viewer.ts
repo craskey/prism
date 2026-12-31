@@ -1,9 +1,16 @@
 // The viewer: a click on a thumbnail shows the capture large, on this page. Just for looking.
 
-import { drawImage, resizeImage } from './image';
-import { dragToMove, keepPageStill } from './move';
-import { createView, type View } from './view';
-import { resetZoom, toggleZoom, zoomIn, zoomOut } from './zoom';
+import { dragToMove, keepPageStill, resetZoom, resizeImage, toggleZoom, zoomIn, zoomOut } from './zoom';
+
+// What is on screen while a capture is shown large.
+export type View = {
+  id: string; // the capture
+  el: HTMLElement;
+  scroll: HTMLElement;
+  canvas: HTMLCanvasElement;
+  imageScale: number; // image pixels per CSS pixel
+  zoom: number; // 1 fits the window, 2 is twice that
+};
 
 type Options = {
   after: Element; // the viewer is added to the page after this element
@@ -80,4 +87,33 @@ function moveFocus({ el }: View, step: 1 | -1) {
   const stops = [...el.querySelectorAll<HTMLElement>('.scroll, button')];
   const at = stops.indexOf((el.getRootNode() as ShadowRoot).activeElement as HTMLElement);
   stops[(at + step + stops.length) % stops.length]!.focus();
+}
+
+const HTML = `<div class="scroll" tabindex="0"><canvas></canvas></div>
+<div class="tools"><button class="zoom" data-v="reset" title="Reset zoom (0)">100%</button><button data-v="edit">Edit <kbd>E</kbd></button><button data-v="close">Close <kbd>esc</kbd></button></div>`;
+
+function createView(id: string, imageScale: number): View {
+  const el = createElement();
+  const scroll = el.querySelector<HTMLElement>('.scroll')!;
+  const canvas = el.querySelector('canvas')!;
+  return { id, el, scroll, canvas, imageScale, zoom: 1 };
+}
+
+function createElement() {
+  const el = document.createElement('div');
+  el.className = 'viewer';
+  el.setAttribute('role', 'dialog');
+  el.setAttribute('aria-modal', 'true');
+  el.setAttribute('aria-label', 'Screenshot');
+  el.innerHTML = HTML;
+  return el;
+}
+
+// A canvas, not an <img>: page CSP can block blob: and data: images.
+async function drawImage(canvas: HTMLCanvasElement, blob: Blob) {
+  const bmp = await createImageBitmap(blob);
+  canvas.width = bmp.width;
+  canvas.height = bmp.height;
+  canvas.getContext('2d')!.drawImage(bmp, 0, 0);
+  bmp.close();
 }

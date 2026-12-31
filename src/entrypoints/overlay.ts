@@ -7,7 +7,7 @@ import type { PageMetrics, Rect, Saved, ScrollTarget, ToBackground, ToOverlay } 
 import { hitAt, listen, rectHit, type Hit } from '@/lib/probe';
 import { blobToDataUrl } from '@/lib/image';
 import { CSS } from '@/overlay/styles';
-import { createViewer } from '@/overlay/viewer/viewer';
+import { createViewer } from '@/overlay/viewer';
 import { forClipboard } from '@/lib/prefs';
 import { findAlert, findHeading } from '@/lib/heading';
 import { AUTO_BLUR, maskPasswords, scanDocument, toImage, unmaskPasswords, type Sensitive, type SensitiveKind } from '@/lib/redact';
