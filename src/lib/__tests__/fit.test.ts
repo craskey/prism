@@ -45,12 +45,14 @@ describe('viewer zoom', () => {
   it('adds up the tiny steps of a slow pinch', () => {
     let zoom = 1;
     for (let i = 0; i < 100; i++) zoom = clampZoom(zoom * pinchFactor(-0.3));
-    expect(zoom).toBeCloseTo(Math.exp(0.3), 1);
+    expect(zoom).toBeCloseTo(1.35, 2); // 1.003, a hundred times
   });
 
   it('zooms in when fingers spread, out when they close, and limits a mouse wheel notch', () => {
-    expect(pinchFactor(-5)).toBeGreaterThan(1);
-    expect(pinchFactor(5)).toBeLessThan(1);
-    expect(pinchFactor(-120)).toBeCloseTo(1.28, 2);
+    expect(pinchFactor(-4)).toBe(1.04);
+    expect(pinchFactor(0)).toBe(1);
+    expect(pinchFactor(4)).toBe(0.96);
+    expect(pinchFactor(-120)).toBe(1.25);
+    expect(pinchFactor(120)).toBe(0.75);
   });
 });

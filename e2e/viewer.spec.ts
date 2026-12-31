@@ -211,7 +211,7 @@ test('a pinch zooms towards the pointer, and the browser does not zoom the page'
   await page.keyboard.down('Control');
   // The test browser halves wheel distances on a 2× screen: the page gets -4 each time.
   for (let i = 0; i < 10; i++) await page.mouse.wheel(0, -8);
-  await expect.poll(async () => (await look(page, prism)).zoom).toBe('298%'); // 200% × e^0.4
+  await expect.poll(async () => (await look(page, prism)).zoom).toBe('296%'); // 200% × 1.04, ten times
   const after = await look(page, prism);
   const now = { x: after.left + ((at.x - before.left) / before.width) * after.width, y: after.top + ((at.y - before.top) / before.height) * after.height };
   expect(Math.abs(now.x - at.x)).toBeLessThan(5); // each step may round by part of a pixel

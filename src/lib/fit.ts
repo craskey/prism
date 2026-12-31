@@ -26,6 +26,7 @@ const MAX_WHEEL_STEP = 25; // a mouse wheel sends about 100 per notch, a trackpa
 
 // What a pinch (or Ctrl + wheel) step multiplies the zoom by: above 1 zooms in, below 1 zooms out.
 export function pinchFactor(deltaY: number): number {
-  const step = Math.max(-MAX_WHEEL_STEP, Math.min(MAX_WHEEL_STEP, deltaY));
-  return Math.exp(-step * PINCH_SPEED);
+  const amount = Math.min(Math.abs(deltaY), MAX_WHEEL_STEP) * PINCH_SPEED;
+  const fingersSpread = deltaY < 0;
+  return fingersSpread ? 1 + amount : 1 - amount;
 }
