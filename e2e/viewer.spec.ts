@@ -24,12 +24,15 @@ const look = (page: Page, prism: any) =>
           cards: root.querySelectorAll('.thumb:not(.out)').length,
           width: canvas?.getBoundingClientRect().width ?? 0,
           height: canvas?.getBoundingClientRect().height ?? 0,
+          left: canvas?.getBoundingClientRect().left ?? 0,
+          top: canvas?.getBoundingClientRect().top ?? 0,
+          zoom: root.querySelector('.viewer .zoom')?.textContent ?? '',
           scrolled: root.querySelector('.viewer .scroll')?.scrollTop ?? 0,
         };
       },
     });
     return res.result;
-  }, page.url()) as Promise<{ open: boolean; cards: number; width: number; height: number; scrolled: number }>;
+  }, page.url()) as Promise<{ open: boolean; cards: number; width: number; height: number; left: number; top: number; zoom: string; scrolled: number }>;
 
 const isOpen = async (page: Page, prism: any) => (await look(page, prism)).open;
 
@@ -76,7 +79,8 @@ test('a click outside closes it, a click on the image does not', async ({ page, 
   await view(page, prism);
 
   await page.mouse.click(640, 400);
-  expect(await isOpen(page, prism)).toBe(true);
+  expect(await isOpen(page, prism)).toBe(true); // it zooms in instead, and then fills the window
+  await page.mouse.click(640, 400); // back to the whole image, with room beside it
   await page.mouse.click(OUTSIDE.x, OUTSIDE.y);
   expect(await isOpen(page, prism)).toBe(false);
 });
@@ -133,4 +137,59 @@ test('a full page scrolls inside the viewer, and the page behind stays put', asy
   await page.keyboard.press('PageDown');
   await expect.poll(async () => (await look(page, prism)).scrolled).toBeGreaterThan(0);
   expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('a click zooms in on the spot under the pointer, another click zooms out', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  const at = { x: 500, y: 300 };
+  const before = await look(page, prism);
+
+  await page.mouse.click(at.x, at.y);
+  const zoomed = await look(page, prism);
+  expect(zoomed.zoom).toBe('200%');
+  expect(zoomed.width).toBeCloseTo(before.width * 2, 0);
+  expect(zoomed.height).toBeCloseTo(before.height * 2, 0);
+  // The same part of the image is still under the pointer, to within 2 px.
+  const now = { x: zoomed.left + ((at.x - before.left) / before.width) * zoomed.width, y: zoomed.top + ((at.y - before.top) / before.height) * zoomed.height };
+  expect(Math.abs(now.x - at.x)).toBeLessThan(2);
+  expect(Math.abs(now.y - at.y)).toBeLessThan(2);
+
+  await page.mouse.click(at.x, at.y);
+  expect(await look(page, prism)).toMatchObject({ zoom: '100%', width: before.width });
+});
+
+test('a drag moves the zoomed image and does not zoom out', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  await page.mouse.click(640, 400);
+  const before = await look(page, prism);
+
+  await page.mouse.move(640, 400);
+  await page.mouse.down();
+  await page.mouse.move(540, 340, { steps: 5 });
+  await page.mouse.up();
+  const after = await look(page, prism);
+  expect(after.zoom).toBe('200%');
+  expect(Math.abs(after.left - (before.left - 100))).toBeLessThan(2);
+  expect(Math.abs(after.top - (before.top - 60))).toBeLessThan(2);
+});
+
+test('+ and - zoom, 0 resets, and it never goes below 100%', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  const zoom = async () => (await look(page, prism)).zoom;
+
+  await page.keyboard.press('+');
+  expect(await zoom()).toBe('125%');
+  await page.keyboard.press('-');
+  await page.keyboard.press('-');
+  expect(await zoom()).toBe('100%');
+  await page.keyboard.press('+');
+  await page.keyboard.press('+');
+  await page.keyboard.press('0');
+  expect(await zoom()).toBe('100%');
 });

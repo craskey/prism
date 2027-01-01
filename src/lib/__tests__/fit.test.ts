@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitScale } from '../fit';
+import { clampZoom, fitScale } from '../fit';
 
 const room = { width: 1000, height: 500 };
 
@@ -23,5 +23,20 @@ describe('viewer size', () => {
   it('treats a capture as a long page only above 1.5 windows', () => {
     expect(fitScale({ width: 1000, height: 750 }, room)).toBeCloseTo(500 / 750);
     expect(fitScale({ width: 1000, height: 751 }, room)).toBe(1);
+  });
+});
+
+describe('viewer zoom', () => {
+  it('stays between 1 and 8', () => {
+    expect(clampZoom(0.5)).toBe(1);
+    expect(clampZoom(2)).toBe(2);
+    expect(clampZoom(20)).toBe(8);
+  });
+
+  it('comes back to exactly 1 after zooming in and out', () => {
+    let zoom = 1;
+    for (let i = 0; i < 4; i++) zoom = clampZoom(zoom * 1.25);
+    for (let i = 0; i < 4; i++) zoom = clampZoom(zoom / 1.25);
+    expect(zoom).toBe(1);
   });
 });
