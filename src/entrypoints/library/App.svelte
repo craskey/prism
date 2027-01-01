@@ -7,6 +7,7 @@
     deleteForever,
     displayTitle,
     fileName,
+    setStarred,
     setTitle,
     listCaptures,
     imageScale,
@@ -16,15 +17,15 @@
     type Capture,
   } from '@/lib/captures';
   import StarButton from '@/components/StarButton.svelte';
-  import { exportPng, type Doc } from '@/editor/doc';
   import { flowHtml, flowMarkdown, stitchFlow } from '@/lib/flow-export';
-  import { cleanFolder, forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
+  import { cleanFolder, getPrefs, setPrefs } from '@/lib/prefs';
   import { listFlows, putFlow, type Flow } from '@/lib/flows';
+  import { copyImage, rendered } from '@/lib/copy-image';
   import { saveImage } from '@/lib/download';
   import { allText, flatten, hideBlurred, nearestWord, selectionBoxes, selectionText, wordAt, type OcrLines } from '@/lib/livetext';
 
   // Where (the rail: all sites, one site, Trash) and what (the tabs: all, screenshots, flows) combine.
-  type View = { kind: 'all' } | { kind: 'site'; domain: string } | { kind: 'trash' };
+  type View = { kind: 'all' } | { kind: 'starred' } | { kind: 'site'; domain: string } | { kind: 'trash' };
   type Show = 'all' | 'shots' | 'flows' | 'videos';
   const SHOW: Record<Show, string> = { all: 'All', shots: 'Screenshots', flows: 'Flows', videos: 'Videos' };
 
@@ -74,6 +75,7 @@
   const kindOf = (c: Capture): Show => (flowOf(c) ? 'flows' : c.kind === 'video' ? 'videos' : 'shots');
   const ofKind = (list: Capture[]) => (show === 'all' ? list : list.filter((c) => kindOf(c) === show));
   const cards = $derived(fold(ofKind(live)));
+  const starred = $derived(ofKind(live.filter((c) => c.starred)));
   const trash = $derived(captures.filter((c) => c.deletedAt));
   const reading = $derived(live.filter((c) => !c.ocrLines).length);
 
@@ -101,7 +103,7 @@
   const shown = $derived.by(() => {
     const v = view;
     if (v.kind === 'trash') return trash;
-    let list = ofKind(v.kind === 'site' ? live.filter((c) => c.domain === v.domain) : live);
+    let list = v.kind === 'starred' ? starred : ofKind(v.kind === 'site' ? live.filter((c) => c.domain === v.domain) : live);
     const q = query.trim();
     if (q) {
       // Search results are in order of best match.
@@ -212,17 +214,6 @@
     setTimeout(() => toast === msg && (toast = ''), 1800);
   }
 
-  // Exports with edits applied, so what you copy is what you see.
-  async function rendered(c: Capture, withFrame = true): Promise<Blob> {
-    if (!c.edit || (!c.edit.layers.length && !c.edit.crop && !(withFrame && c.edit.frame))) return c.blob;
-    const bmp = await createImageBitmap(c.blob);
-    try {
-      return await exportPng(bmp, c.edit as Doc, withFrame);
-    } finally {
-      bmp.close();
-    }
-  }
-
   // A video can't go on the clipboard (Chrome allows images and text only).
   const NO_COPY = 'Videos can’t be copied. Open it to save or drag it.';
   const isVideo = (c: Capture) => c.kind === 'video';
@@ -231,7 +222,7 @@
   async function copy(c: Capture) {
     if (isVideo(c)) return flash(NO_COPY);
     try {
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': rendered(c).then((b) => forClipboard(b, c.scale ?? c.env.dpr ?? 1)) })]);
+      await copyImage(c);
       flash('Copied. Paste anywhere.');
     } catch (e) {
       flash(`Not copied: ${String(e)}`);
@@ -240,9 +231,9 @@
 
   const edit = (c: Capture) => browser.runtime.sendMessage({ to: 'bg', type: 'open-capture', id: c.id });
 
-  // On screen only for now: not saved yet.
-  function toggleStar(c: Capture) {
-    c.starred = !c.starred;
+  async function toggleStar(c: Capture) {
+    await setStarred(c.id, !c.starred);
+    await refresh();
   }
 
   async function toTrash(c: Capture) {
@@ -495,6 +486,7 @@
     if (e.key === 'Backspace' || e.key === 'Delete') return void (view.kind === 'trash' ? removeForever(c) : toTrash(c));
     if (e.key === 'r' && view.kind === 'trash') return void restore(c);
     if (e.key === 'r') return void (e.preventDefault(), startRename(c));
+    if (e.key === 'f' && !f && view.kind !== 'trash') return void toggleStar(c);
   }
 
   // ── formatting ─────────────────────────────────────────────────────────────
@@ -558,6 +550,10 @@
       <button class:on={view.kind === 'all'} onclick={() => setView({ kind: 'all' })}>
         <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.2" /><path d="M1.8 8h12.4M8 1.8c1.9 2 2.8 4 2.8 6.2S9.9 12.2 8 14.2C6.1 12.2 5.2 10.2 5.2 8S6.1 3.8 8 1.8z" /></svg>
         All sites <span class="count">{cards.length}</span>
+      </button>
+      <button class:on={view.kind === 'starred'} onclick={() => setView({ kind: 'starred' })}>
+        <svg viewBox="0 0 16 16"><path d="m8 1.8 1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" /></svg>
+        Favourites <span class="count">{starred.length}</span>
       </button>
       {#if sites.length}
         {#each sites as s (s.domain)}
@@ -674,6 +670,9 @@
           <p class="muted">Search looks at titles, flow names, sites and the text inside your screenshots.</p>
         {:else if view.kind === 'trash'}
           <p><strong>Trash is empty.</strong></p>
+        {:else if view.kind === 'starred'}
+          <p><strong>No favourites here.</strong></p>
+          <p class="muted">Click the star on a picture, or select it and press <kbd>F</kbd>.</p>
         {:else if show === 'flows'}
           <p><strong>No flows yet.</strong></p>
           <p class="muted">Start one from the Prism menu or <kbd>Alt</kbd> <kbd>Shift</kbd> <kbd>F</kbd>. Each <strong>+ Step</strong> adds the page as it is.</p>

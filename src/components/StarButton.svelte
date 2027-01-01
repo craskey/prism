@@ -13,7 +13,7 @@
   ondblclick={stay}
   aria-pressed={on}
   aria-label="Favourite"
-  title={on ? 'Remove from favourites' : 'Add to favourites'}
+  title={on ? 'Remove from favourites (F)' : 'Add to favourites (F)'}
 >
   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1.8 1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" /></svg>
 </button>
