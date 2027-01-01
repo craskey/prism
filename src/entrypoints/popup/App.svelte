@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { displayTitle, listCaptures, type Capture } from '@/lib/captures';
+  import FavouritesSwitch from '@/components/FavouritesSwitch.svelte';
   import { copyImage } from '@/lib/copy-image';
   import { listFlows } from '@/lib/flows';
   import { getPrefs, setPrefs } from '@/lib/prefs';
@@ -215,15 +216,13 @@
 
   {#if recent.length}
     <section aria-label={row === 'starred' ? 'Favourites' : 'Recent captures'}>
-      {#if starred.length}
-        <div class="rows" role="radiogroup" aria-label="Show">
-          <button class:on={row === 'recent'} onclick={() => (row = 'recent')} role="radio" aria-checked={row === 'recent'}>Recent</button>
-          <button class:on={row === 'starred'} onclick={() => (row = 'starred')} role="radio" aria-checked={row === 'starred'}>★ Favourites</button>
+      <div class="heading">
+        <h2>{row === 'starred' ? 'Favourites' : 'Recent'}</h2>
+        {#if starred.length}
           <span class="muted" role="status">{copyNote}</span>
-        </div>
-      {:else}
-        <h2>Recent</h2>
-      {/if}
+          <FavouritesSwitch on={row === 'starred'} onclick={() => (row = row === 'starred' ? 'recent' : 'starred')} />
+        {/if}
+      </div>
       <div class="recent">
         {#if row === 'starred'}
           {#each starred as c (c.id)}
@@ -405,27 +404,18 @@
     font-weight: 500;
     color: var(--muted);
   }
-  /* One line of text tall, like the plain "Recent" heading, so the menu keeps its height. */
-  .rows {
+  /* One line of text tall, with or without the star, so the menu keeps its height. */
+  .heading {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     height: 1lh;
-    margin: 4px 4px 8px;
+    margin: 4px 4px 8px 8px;
     font-size: 12px;
   }
-  .rows button {
-    height: 22px;
-    padding: 0 8px;
-    color: var(--muted);
-  }
-  .rows button.on {
-    background: var(--surface-2);
-    color: var(--text);
-  }
-  .rows span {
-    margin-left: auto;
-    padding-right: 4px;
+  .heading h2 {
+    flex: 1;
+    margin: 0;
   }
   .recent {
     display: grid;

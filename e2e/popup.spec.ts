@@ -46,7 +46,7 @@ test('with a favourite, the menu can show favourites in the same space, and a cl
   const menu = await context.newPage();
   await menu.goto(`${ext(prism)}/popup.html`);
   await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2);
-  await expect(menu.getByRole('radio')).toHaveCount(0);
+  await expect(menu.getByRole('switch')).toHaveCount(0);
   const height = () => menu.evaluate(() => document.querySelector('main')!.getBoundingClientRect().height);
   const before = await height();
 
@@ -60,8 +60,13 @@ test('with a favourite, the menu can show favourites in the same space, and a cl
   await menu.reload();
   await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2); // opens on Recent
   expect(await height()).toBe(before);
-  await menu.getByRole('radio', { name: /Favourites/ }).click();
+  const toggle = menu.getByRole('switch', { name: 'Favourites' });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
   await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+  await toggle.click(); // the same spot goes back
+  await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2);
+  await toggle.click();
   expect(await height()).toBe(before);
 
   await page.evaluate(() => navigator.clipboard.writeText('something else')).catch(() => {});
