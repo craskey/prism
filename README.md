@@ -72,6 +72,8 @@ pnpm test:e2e     # browser tests, on the real extension
 pnpm pages        # pages for trying things by hand: http://localhost:5174
 ```
 
+The first time you run `pnpm dev`, turn on **Developer mode** at `chrome://extensions` in the browser it opens. Otherwise Chrome disables Prism when it reloads. That browser keeps its profile in `.wxt/`, so you only do this once.
+
 Before the first `pnpm test:e2e`, install its browser with `pnpm exec playwright install chromium`.
 
 Full-page capture has a fast method that needs a real shortcut press, so test that one by hand: run `pnpm pages`, open a page, press `Alt+Shift+S`, then `F`.
