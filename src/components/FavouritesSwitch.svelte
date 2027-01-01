@@ -1,45 +1,56 @@
 <script lang="ts">
-  // One star that switches the menu's row of pictures: off is recent, on is favourites.
-  let { on, onclick }: { on: boolean; onclick: () => void } = $props();
+  // One button, two sides: a click anywhere slides the menu's row between recent and favourites.
+  // `note` takes the place of "Favourites" for a moment ("Copied").
+  let { on, note, onclick }: { on: boolean; note: string; onclick: () => void } = $props();
 </script>
 
 <button class:on {onclick} role="switch" aria-checked={on} aria-label="Favourites" title={on ? 'Show recent' : 'Show favourites'}>
-  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1.8 1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z" /></svg>
+  <i aria-hidden="true"></i>
+  <span class:current={!on}>Recent</span>
+  <span class:current={on}>{note || 'Favourites'}</span>
 </button>
 
 <style>
   button {
     all: unset;
     cursor: pointer;
+    position: relative;
+    box-sizing: border-box;
     display: grid;
-    place-items: center;
-    width: 24px;
+    grid-template-columns: 1fr 1fr;
+    width: 100%;
     height: 24px;
-    border-radius: 6px;
-    color: var(--muted);
-    transition:
-      background var(--fast) var(--ease),
-      color var(--base) var(--ease);
-  }
-  button:hover {
+    padding: 2px;
+    border-radius: 7px;
     background: var(--surface-2);
-    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
   }
   button:focus-visible {
     outline: 2px solid var(--signal);
+    outline-offset: 1px;
   }
-  svg {
-    width: 15px;
-    height: 15px;
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 1.5;
-    stroke-linejoin: round;
+  /* The part that slides. */
+  i {
+    position: absolute;
+    inset: 2px 50% 2px 2px;
+    border-radius: 5px;
+    background: var(--raised);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    transition: transform var(--slow) var(--ease);
   }
-  button.on {
-    color: #f0a800;
+  .on i {
+    transform: translateX(100%);
   }
-  .on svg {
-    fill: currentColor;
+  span {
+    position: relative;
+    display: grid;
+    place-items: center;
+    color: var(--muted);
+    transition: color var(--slow) var(--ease);
+  }
+  button:hover span,
+  .current {
+    color: var(--text);
   }
 </style>

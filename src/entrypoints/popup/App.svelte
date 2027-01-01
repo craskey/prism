@@ -216,13 +216,14 @@
 
   {#if recent.length}
     <section aria-label={row === 'starred' ? 'Favourites' : 'Recent captures'}>
-      <div class="heading">
-        <h2>{row === 'starred' ? 'Favourites' : 'Recent'}</h2>
-        {#if starred.length}
-          <span class="muted" role="status">{copyNote}</span>
-          <FavouritesSwitch on={row === 'starred'} onclick={() => (row = row === 'starred' ? 'recent' : 'starred')} />
-        {/if}
-      </div>
+      {#if starred.length}
+        <div class="switch">
+          <FavouritesSwitch on={row === 'starred'} note={copyNote} onclick={() => (row = row === 'starred' ? 'recent' : 'starred')} />
+          <span class="spoken" role="status">{copyNote}</span>
+        </div>
+      {:else}
+        <h2>Recent</h2>
+      {/if}
       <div class="recent">
         {#if row === 'starred'}
           {#each starred as c (c.id)}
@@ -404,18 +405,20 @@
     font-weight: 500;
     color: var(--muted);
   }
-  /* One line of text tall, with or without the star, so the menu keeps its height. */
-  .heading {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 1lh;
-    margin: 4px 4px 8px 8px;
+  /* As tall as the plain "Recent" heading with its margins, so the menu keeps its height. */
+  .switch {
+    position: relative;
+    height: calc(1lh + 12px);
+    padding: 0 4px;
     font-size: 12px;
   }
-  .heading h2 {
-    flex: 1;
-    margin: 0;
+  /* For screen readers: the switch shows the same words. */
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .recent {
     display: grid;
