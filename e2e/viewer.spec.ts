@@ -19,6 +19,7 @@ const look = (page: Page, prism: any) =>
       func: () => {
         const root = (globalThis as any).chrome.dom.openOrClosedShadowRoot(document.querySelector('prism-overlay'));
         const canvas = root.querySelector('.viewer canvas');
+        const label = root.querySelector('.viewer .zoom')?.getBoundingClientRect();
         return {
           open: !!root.querySelector('.viewer'),
           cards: root.querySelectorAll('.thumb:not(.out)').length,
@@ -27,12 +28,13 @@ const look = (page: Page, prism: any) =>
           left: canvas?.getBoundingClientRect().left ?? 0,
           top: canvas?.getBoundingClientRect().top ?? 0,
           zoom: root.querySelector('.viewer .zoom')?.textContent ?? '',
+          label: { x: label ? label.x + label.width / 2 : 0, y: label ? label.y + label.height / 2 : 0 },
           scrolled: root.querySelector('.viewer .scroll')?.scrollTop ?? 0,
         };
       },
     });
     return res.result;
-  }, page.url()) as Promise<{ open: boolean; cards: number; width: number; height: number; left: number; top: number; zoom: string; scrolled: number }>;
+  }, page.url()) as Promise<{ open: boolean; cards: number; width: number; height: number; left: number; top: number; zoom: string; label: { x: number; y: number }; scrolled: number }>;
 
 const isOpen = async (page: Page, prism: any) => (await look(page, prism)).open;
 
@@ -177,7 +179,71 @@ test('a drag moves the zoomed image and does not zoom out', async ({ page, prism
   expect(Math.abs(after.top - (before.top - 60))).toBeLessThan(2);
 });
 
-test('+ and - zoom, 0 resets, and it never goes below 100%', async ({ page, prism }) => {
+test('a drag that ends outside the image neither zooms nor closes', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+
+  await page.mouse.move(640, 400);
+  await page.mouse.down();
+  await page.mouse.move(OUTSIDE.x, OUTSIDE.y, { steps: 5 });
+  await page.mouse.up();
+  expect(await look(page, prism)).toMatchObject({ open: true, zoom: '100%' });
+});
+
+test('the label resets the zoom, and the viewer opens at 100% each time', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  const { width, label } = await look(page, prism);
+
+  await page.mouse.click(640, 400);
+  expect((await look(page, prism)).zoom).toBe('200%');
+  await page.mouse.click(label.x, label.y);
+  expect(await look(page, prism)).toMatchObject({ open: true, zoom: '100%', width });
+
+  await page.mouse.click(640, 400);
+  await page.keyboard.press('Escape');
+  await view(page, prism);
+  expect(await look(page, prism)).toMatchObject({ zoom: '100%', width });
+});
+
+test('the zoom stays when the window is resized', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  await page.mouse.click(640, 400);
+
+  await page.setViewportSize({ width: 1000, height: 800 });
+  // Twice the size that fits the new window: 1000 px minus 48 px of padding.
+  await expect.poll(async () => Math.round((await look(page, prism)).width)).toBe((1000 - 48) * 2);
+  expect((await look(page, prism)).zoom).toBe('200%');
+});
+
+test('a wide, short image scrolls sideways when zoomed, and the page behind stays put', async ({ page, prism }) => {
+  await page.goto(LONG);
+  await prism.open(page);
+  const t = Date.now();
+  await page.mouse.move(100, 300);
+  await page.mouse.down();
+  await page.mouse.move(1100, 380, { steps: 8 });
+  await page.mouse.up();
+  await prism.waitForLog('clipboard', t, 30_000);
+  await page.waitForTimeout(300); // the thumbnail slides in
+  await view(page, prism);
+  await page.mouse.click(640, 400);
+  const before = await look(page, prism);
+  expect(before.width).toBeGreaterThan(1280);
+  expect(before.height).toBeLessThan(800);
+
+  await page.mouse.wheel(200, 0);
+  await expect.poll(async () => (await look(page, prism)).left).toBeLessThan(before.left - 50);
+  await page.mouse.wheel(0, 400);
+  await page.waitForTimeout(300); // long enough for the page to have moved
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+});
+
+test('+ and - zoom, 0 resets, and it stays between 100% and 800%', async ({ page, prism }) => {
   await page.goto(IFRAME);
   await capture(page, prism);
   await view(page, prism);
@@ -192,6 +258,8 @@ test('+ and - zoom, 0 resets, and it never goes below 100%', async ({ page, pris
   await page.keyboard.press('+');
   await page.keyboard.press('0');
   expect(await zoom()).toBe('100%');
+  for (let i = 0; i < 12; i++) await page.keyboard.press('+');
+  expect(await zoom()).toBe('800%');
 });
 
 test('a pinch zooms towards the pointer, and the browser does not zoom the page', async ({ page, prism }) => {
@@ -223,4 +291,40 @@ test('a pinch zooms towards the pointer, and the browser does not zoom the page'
   const wheels = await page.evaluate(() => (window as any).wheels as boolean[]);
   expect(wheels.length).toBeGreaterThan(0);
   expect(wheels).not.toContain(false);
+});
+
+test('a slow pinch adds up, and a pinch stays between 100% and 800%', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  const zoom = async () => (await look(page, prism)).zoom;
+
+  await page.mouse.move(640, 400);
+  await page.keyboard.down('Control');
+  for (let i = 0; i < 40; i++) await page.mouse.wheel(0, -0.6); // the page gets -0.3: under half a percent each
+  await expect.poll(zoom).toBe('113%');
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, -200);
+  await expect.poll(zoom).toBe('800%');
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 200);
+  await expect.poll(zoom).toBe('100%');
+  await page.keyboard.up('Control');
+});
+
+test('a plain scroll moves the zoomed image without zooming, and a click after a pinch resets', async ({ page, prism }) => {
+  await page.goto(IFRAME);
+  await capture(page, prism);
+  await view(page, prism);
+  await page.mouse.click(640, 400);
+  const before = await look(page, prism);
+
+  await page.mouse.wheel(0, 200);
+  await expect.poll(async () => (await look(page, prism)).scrolled).toBeGreaterThan(before.scrolled + 50);
+  expect((await look(page, prism)).zoom).toBe('200%');
+
+  await page.keyboard.down('Control');
+  await page.mouse.wheel(0, -20);
+  await expect.poll(async () => (await look(page, prism)).zoom).toBe('220%'); // 200% × 1.1
+  await page.keyboard.up('Control');
+  await page.mouse.click(640, 400);
+  expect((await look(page, prism)).zoom).toBe('100%');
 });
