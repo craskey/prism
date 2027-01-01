@@ -169,6 +169,13 @@ test('stopping a flow opens its page: captions, copy steps, tall image, and it l
   await lib.waitForTimeout(500);
   expect(flowTabs()).toHaveLength(1);
   expect(await flowTabs()[0]!.evaluate(() => document.visibilityState)).toBe('visible');
+
+  // A click on its picture opens the flow's page.
+  await lib.getByRole('radio', { name: 'Flows' }).click();
+  await fp.close();
+  const opened = context.waitForEvent('page');
+  await lib.getByRole('option', { name: 'Flow: Sign in' }).locator('.thumb').click();
+  expect((await opened).url()).toContain('/flow-view.html#');
 });
 
 test('GIF: one frame per step, same size, looping, saved with the flow name', async ({ page, prism, context }) => {

@@ -89,6 +89,13 @@ test('record a tab: pause, stop, trim, save, frame → screenshot, and it lists 
   await lib.getByRole('radio', { name: 'Screenshots' }).click();
   await expect(lib.getByRole('option')).toHaveCount(1);
   await expect(lib.getByRole('option').first()).toContainText(/at 0:01/);
+
+  // A click on the video's picture opens its page.
+  await lib.getByRole('radio', { name: 'Videos' }).click();
+  await vp.close();
+  const videoPage = context.waitForEvent('page');
+  await lib.getByRole('option').first().locator('.thumb').click();
+  expect((await videoPage).url()).toContain('/video.html#');
 });
 
 test('discard throws the recording away', async ({ page, prism }) => {
