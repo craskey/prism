@@ -704,7 +704,7 @@
             {#if f}
             <!-- A flow: a deck of its steps, the first one on top. -->
             {@const first = captureById.get(f.steps[0]!.captureId)}
-            <div class="thumb deck">
+            <div class="thumb deck" onclick={() => openFlow(f)} onkeydown={() => {}} role="presentation">
               <i class="back b2"></i><i class="back b1"></i>
               <div class="front">{#if first}<img src={thumbUrl(first)} alt="" loading="lazy" decoding="async" />{/if}</div>
               <span class="kind">Flow · {f.steps.length} step{f.steps.length === 1 ? '' : 's'}</span>
@@ -724,7 +724,7 @@
             </div>
             {:else}
             <!-- Page-sized captures fill the card from the top; small ones (elements, areas) sit whole inside it. -->
-            <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed', 'video'].includes(c.kind)}>
+            <div class="thumb" class:fit={!['visible', 'full-page', 'scroll', 'delayed', 'video'].includes(c.kind)} onclick={() => openPreview(c)} onkeydown={() => {}} role="presentation">
               <img src={thumbUrl(c)} alt="" loading="lazy" decoding="async" />
               <span class="kind">{c.video ? `Video · ${clock(c.video.trim ? c.video.trim.end - c.video.trim.start : c.video.duration)}` : (KIND[c.kind] ?? c.kind)}</span>
               {#if c.video}<span class="play-badge" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5.5 4v8l6.5-4z" /></svg></span>{/if}
@@ -740,9 +740,6 @@
                   <button onclick={(e) => (e.stopPropagation(), copy(c))}>Copy</button>
                   <button onclick={(e) => (e.stopPropagation(), copyText(c))} title="Copy the text in this capture (⇧⌘C)">Text</button>
                   <button onclick={(e) => (e.stopPropagation(), edit(c))}>Edit</button>
-                  <button onclick={(e) => (e.stopPropagation(), openPreview(c))} aria-label="Preview">
-                    <svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8s-2.4 4.5-6.5 4.5S1.5 8 1.5 8z" /><circle cx="8" cy="8" r="2" /></svg>
-                  </button>
                 {/if}
               </div>
             </div>
@@ -783,7 +780,8 @@
 </div>
 
 {#if preview}
-  <div class="preview" role="dialog" aria-label="Preview" onclick={closePreview} onkeydown={() => {}} tabindex="-1" transition:fade={{ duration: 120 }}>
+  <!-- detail < 2: the second click of a double-click on a card must not close what the first one opened. -->
+  <div class="preview" role="dialog" aria-label="Preview" onclick={(e) => e.detail < 2 && closePreview()} onkeydown={() => {}} tabindex="-1" transition:fade={{ duration: 120 }}>
     <figure onclick={(e) => e.stopPropagation()} onkeydown={() => {}} role="presentation" transition:scale={{ start: 0.98, duration: 160, opacity: 1 }}>
       {#if previewUrl}
         <!-- The rendered image sits at its crop position, so OCR word boxes (original pixels) line up. -->
@@ -1235,6 +1233,7 @@
     }
   }
   .thumb {
+    cursor: pointer;
     position: relative;
     aspect-ratio: 16 / 10;
     border-radius: 10px;

@@ -112,6 +112,39 @@ test('space previews, escape closes', async ({ page, prism, context }) => {
   await expect(lib.getByRole('dialog')).toHaveCount(0);
 });
 
+test('a click on a picture opens it large and selects it; the name only selects', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  const card = cards(lib).first();
+  const preview = lib.getByRole('dialog', { name: 'Preview' });
+  await expect(card.getByRole('button', { name: 'Preview' })).toHaveCount(0);
+
+  await card.locator('.meta .age').click();
+  await expect(card).toHaveAttribute('aria-selected', 'true');
+  await expect(preview).toHaveCount(0);
+
+  await card.locator('.thumb > img').click();
+  await expect(preview).toBeVisible();
+  await lib.keyboard.press('Escape');
+  await expect(preview).toHaveCount(0);
+  await expect(card).toHaveAttribute('aria-selected', 'true'); // so the keys still work on it
+
+  // The second click of a double-click lands on the dark edge around the preview: it stays open.
+  const tabs = context.pages().length;
+  await card.locator('.thumb > img').dblclick({ position: { x: 5, y: 5 } });
+  await lib.waitForTimeout(400);
+  await expect(preview).toBeVisible();
+  expect(context.pages().length).toBe(tabs); // no editor
+  await lib.mouse.click(5, 400);
+  await expect(preview).toHaveCount(0);
+
+  // The buttons on the picture do their own job only.
+  await card.hover();
+  await card.getByRole('button', { name: 'Text' }).click();
+  await lib.waitForTimeout(200);
+  await expect(preview).toHaveCount(0);
+});
+
 // A 400×200 "retina" capture (scale 2) made directly in the extension.
 async function retinaCapture(prism: any) {
   await prism.sw.evaluate(async () => {
