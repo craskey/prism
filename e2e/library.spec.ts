@@ -112,6 +112,30 @@ test('space previews, escape closes', async ({ page, prism, context }) => {
   await expect(lib.getByRole('dialog')).toHaveCount(0);
 });
 
+test('the star shows on hover and turns on and off, without opening the picture', async ({ page, prism, context }) => {
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  const star = cards(lib).first().getByRole('button', { name: 'Favourite' });
+  const tabs = context.pages().length;
+  await lib.mouse.move(5, 5);
+  await expect(star).toHaveCSS('opacity', '0');
+
+  await cards(lib).first().hover();
+  await expect(star).toHaveCSS('opacity', '1');
+  await star.click();
+  await expect(star).toHaveAttribute('aria-pressed', 'true');
+  await lib.mouse.move(5, 5);
+  await expect(star).toHaveCSS('opacity', '1'); // a favourite keeps its star on show
+
+  await star.dblclick(); // off and on again
+  await expect(star).toHaveAttribute('aria-pressed', 'true');
+  await star.click();
+  await expect(star).toHaveAttribute('aria-pressed', 'false');
+  await lib.waitForTimeout(300);
+  await expect(lib.getByRole('dialog')).toHaveCount(0);
+  expect(context.pages().length).toBe(tabs);
+});
+
 // A 400×200 "retina" capture (scale 2) made directly in the extension.
 async function retinaCapture(prism: any) {
   await prism.sw.evaluate(async () => {

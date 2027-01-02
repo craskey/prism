@@ -15,6 +15,7 @@
     trashCapture,
     type Capture,
   } from '@/lib/captures';
+  import StarButton from '@/components/StarButton.svelte';
   import { exportPng, type Doc } from '@/editor/doc';
   import { flowHtml, flowMarkdown, stitchFlow } from '@/lib/flow-export';
   import { cleanFolder, forClipboard, getPrefs, setPrefs } from '@/lib/prefs';
@@ -238,6 +239,11 @@
   }
 
   const edit = (c: Capture) => browser.runtime.sendMessage({ to: 'bg', type: 'open-capture', id: c.id });
+
+  // On screen only for now: not saved yet.
+  function toggleStar(c: Capture) {
+    c.starred = !c.starred;
+  }
 
   async function toTrash(c: Capture) {
     const i = ordered.indexOf(c);
@@ -729,6 +735,7 @@
               <span class="kind">{c.video ? `Video · ${clock(c.video.trim ? c.video.trim.end - c.video.trim.start : c.video.duration)}` : (KIND[c.kind] ?? c.kind)}</span>
               {#if c.video}<span class="play-badge" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="M5.5 4v8l6.5-4z" /></svg></span>{/if}
               {#if c.edit?.layers.length || c.edit?.crop || c.edit?.frame}<span class="edited" title="Edited">Edited</span>{/if}
+              {#if view.kind !== 'trash'}<StarButton on={!!c.starred} onclick={() => toggleStar(c)} />{/if}
               <div class="hover">
                 {#if view.kind === 'trash'}
                   <button onclick={(e) => (e.stopPropagation(), restore(c))}>Restore</button>
@@ -1338,7 +1345,11 @@
     left: 8px;
   }
   .edited {
-    right: 8px;
+    right: 42px; /* beside the star */
+  }
+  .card:hover :global(.star),
+  .card.selected :global(.star) {
+    opacity: 1;
   }
   .hover {
     position: absolute;

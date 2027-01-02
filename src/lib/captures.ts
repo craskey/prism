@@ -39,6 +39,8 @@ export type Capture = CaptureMeta & {
   blob: Blob;
   // A name you gave it; wins over the heading and the page title.
   title?: string;
+  // A favourite. Missing on captures from before favourites existed: not one.
+  starred?: boolean;
   // Small preview for the Library grid; re-rendered when edits change.
   thumb?: Blob;
   // Text read from the image (SPEC §11). Undefined until OCR has run; '' when there is none.
