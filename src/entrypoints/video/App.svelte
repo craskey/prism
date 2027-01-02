@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { fly } from 'svelte/transition';
   import { displayTitle, fileName, getCapture, saveCapture, setTitle, setVideoTrim, trashCapture, type Capture } from '@/lib/captures';
+  import BackToLibrary from '@/components/BackToLibrary.svelte';
   import { saveImage } from '@/lib/download';
   import { GIF_MAX_S, clock, frameToPng, rangeToGif, trimToMp4 } from '@/lib/video-export';
 
@@ -230,7 +231,7 @@
 <div class="page">
   <header>
     <div class="title">
-      <img src="/icon/32.png" alt="" width="20" height="20" />
+      <BackToLibrary />
       {#if capture}
         <div>
           {#if renaming}
@@ -257,8 +258,6 @@
     </div>
     {#if capture}
       <div class="actions">
-        <button class="quiet" onclick={() => browser.runtime.sendMessage({ to: 'bg', type: 'open-library' })}>Library</button>
-        <span class="sep"></span>
         <button class="quiet" onclick={frameToShot} title="Save the frame on screen as a screenshot (F)">Frame → screenshot</button>
         <button class="quiet" onclick={saveGif} disabled={!!busy} title="A looping GIF of the kept part, up to {GIF_MAX_S} s (G)">GIF</button>
         <button class="primary" onclick={save} disabled={!!busy} title="Save the kept part as MP4 (⌘S)">{busy || 'Save MP4'} {#if !busy}<kbd>⌘S</kbd>{/if}</button>
@@ -361,12 +360,6 @@
     display: flex;
     align-items: center;
     gap: 6px;
-  }
-  .sep {
-    width: 1px;
-    height: 20px;
-    background: var(--line);
-    margin: 0 4px;
   }
   button {
     all: unset;
