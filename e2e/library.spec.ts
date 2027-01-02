@@ -136,6 +136,42 @@ test('the star shows on hover and turns on and off, without opening the picture'
   expect(context.pages().length).toBe(tabs);
 });
 
+test('favourites are saved, listed on their own, and keep their star through Trash', async ({ page, prism, context }) => {
+  await capture(page, prism, LONG);
+  await capture(page, prism, IFRAME);
+  const lib = await openLibrary(prism, context);
+  const favourites = lib.getByRole('button', { name: /^Favourites/ });
+  await favourites.click();
+  await expect(lib.getByText('No favourites here.')).toBeVisible();
+
+  await lib.getByRole('button', { name: /^All sites/ }).click();
+  const starred = lib.getByRole('option', { name: 'Parent page (localhost:5174)' });
+  await starred.hover();
+  await starred.getByRole('button', { name: 'Favourite' }).click();
+  await expect(favourites).toContainText('1');
+  await lib.reload();
+  await favourites.click();
+  await expect(cards(lib)).toHaveCount(1);
+  await expect(cards(lib).first()).toHaveAccessibleName('Parent page (localhost:5174)');
+
+  // Trash and back.
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('Backspace');
+  await expect(cards(lib)).toHaveCount(0);
+  await lib.getByRole('button', { name: /Trash/ }).click();
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('r');
+  await favourites.click();
+  await expect(cards(lib)).toHaveCount(1);
+
+  // F takes the star off: it leaves Favourites, not the Library.
+  await lib.keyboard.press('j');
+  await lib.keyboard.press('f');
+  await expect(cards(lib)).toHaveCount(0);
+  await lib.getByRole('button', { name: /^All sites/ }).click();
+  await expect(cards(lib)).toHaveCount(2);
+});
+
 // A 400×200 "retina" capture (scale 2) made directly in the extension.
 async function retinaCapture(prism: any) {
   await prism.sw.evaluate(async () => {

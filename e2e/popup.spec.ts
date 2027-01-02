@@ -34,6 +34,49 @@ test('the menu lists recent captures and opens the editor and the Library', asyn
   expect((await library).url()).toContain('/library.html');
 });
 
+test('with a favourite, the menu can show favourites in the same space, and a click copies one', async ({ page, prism, context }) => {
+  await page.goto(IFRAME);
+  for (let i = 0; i < 2; i++) {
+    await prism.open(page);
+    const t = Date.now();
+    await page.keyboard.press('Enter');
+    await prism.waitForLog('clipboard', t);
+    await page.waitForTimeout(600);
+  }
+  const menu = await context.newPage();
+  await menu.goto(`${ext(prism)}/popup.html`);
+  await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2);
+  await expect(menu.getByRole('switch')).toHaveCount(0);
+  const height = () => menu.evaluate(() => document.querySelector('main')!.getBoundingClientRect().height);
+  const before = await height();
+
+  const lib = await context.newPage();
+  await lib.goto(`${ext(prism)}/library.html`);
+  await lib.getByRole('option').first().hover();
+  await lib.getByRole('option').first().getByRole('button', { name: 'Favourite' }).click();
+  await expect(lib.getByRole('button', { name: /^Favourites/ })).toContainText('1');
+
+  await menu.bringToFront();
+  await menu.reload();
+  await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2); // opens on Recent
+  expect(await height()).toBe(before);
+  const toggle = menu.getByRole('switch', { name: 'Favourites' });
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(0);
+  await toggle.click(); // the same spot goes back
+  await expect(menu.getByRole('button', { name: /^Edit / })).toHaveCount(2);
+  await toggle.click();
+  expect(await height()).toBe(before);
+
+  await page.evaluate(() => navigator.clipboard.writeText('something else')).catch(() => {});
+  await menu.bringToFront();
+  await menu.getByRole('button', { name: /^Copy / }).click();
+  await expect(menu.getByRole('status')).toHaveText('Copied');
+  await page.bringToFront();
+  expect(await prism.clipboardTypes(page)).toContain('image/png');
+});
+
 test('"Visible area" from the menu captures right away, no selection needed', async ({ page, prism }) => {
   await page.goto(IFRAME);
   await page.bringToFront();

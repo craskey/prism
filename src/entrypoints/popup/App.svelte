@@ -1,14 +1,19 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { displayTitle, listCaptures, type Capture } from '@/lib/captures';
+  import FavouritesSwitch from '@/components/FavouritesSwitch.svelte';
+  import { copyImage } from '@/lib/copy-image';
   import { listFlows } from '@/lib/flows';
   import { getPrefs, setPrefs } from '@/lib/prefs';
 
   // The toolbar menu. The keyboard shortcut still captures directly; this is for mouse users and
   // for getting back to recent captures and the Library.
 
-  const RECENT = 4;
+  const ROW = 4; // pictures in the row
   let recent = $state<Capture[]>([]);
+  let starred = $state<Capture[]>([]);
+  let row = $state<'recent' | 'starred'>('recent');
+  let copyNote = $state('');
   let thumbs = $state<Record<string, string>>({});
   let blocked = $state(false); // Chrome doesn't let extensions capture this page
   let shortcut = $state(''); // the capture shortcut as you've set it, in Chrome's own notation
@@ -78,6 +83,17 @@
     window.close();
   }
 
+  // You star a picture to use it again, so a click copies it. The menu stays open to say so.
+  async function copyStarred(c: Capture) {
+    try {
+      await copyImage(c);
+      copyNote = 'Copied';
+    } catch {
+      copyNote = 'Not copied';
+    }
+    setTimeout(() => (copyNote = ''), 1800);
+  }
+
   function onKey(e: KeyboardEvent) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const k = e.key.toLowerCase();
@@ -110,8 +126,10 @@
     blocked = !tab?.url || !/^(https?|file):/.test(tab.url);
     // Screenshots only; flow steps belong to their flow.
     const inFlow = new Set((await listFlows()).filter((f) => !f.deletedAt).flatMap((f) => f.steps.map((s) => s.captureId)));
-    recent = (await listCaptures()).filter((c) => !c.deletedAt && !inFlow.has(c.id) && c.kind !== 'video').slice(0, RECENT);
-    thumbs = Object.fromEntries(recent.map((c) => [c.id, URL.createObjectURL(c.thumb ?? c.blob)]));
+    const shots = (await listCaptures()).filter((c) => !c.deletedAt && !inFlow.has(c.id) && c.kind !== 'video');
+    recent = shots.slice(0, ROW);
+    starred = shots.filter((c) => c.starred).slice(0, ROW);
+    thumbs = Object.fromEntries([...recent, ...starred].map((c) => [c.id, URL.createObjectURL(c.thumb ?? c.blob)]));
   });
 </script>
 
@@ -197,14 +215,29 @@
   {/if}
 
   {#if recent.length}
-    <section aria-label="Recent captures">
-      <h2>Recent</h2>
+    <section aria-label={row === 'starred' ? 'Favourites' : 'Recent captures'}>
+      {#if starred.length}
+        <div class="switch">
+          <FavouritesSwitch on={row === 'starred'} note={copyNote} onclick={() => (row = row === 'starred' ? 'recent' : 'starred')} />
+          <span class="spoken" role="status">{copyNote}</span>
+        </div>
+      {:else}
+        <h2>Recent</h2>
+      {/if}
       <div class="recent">
-        {#each recent as c (c.id)}
-          <button class="thumb" onclick={() => edit(c)} title="Edit: {displayTitle(c)}" aria-label="Edit {displayTitle(c)}">
-            <img src={thumbs[c.id]} alt="" />
-          </button>
-        {/each}
+        {#if row === 'starred'}
+          {#each starred as c (c.id)}
+            <button class="thumb" onclick={() => copyStarred(c)} title="Copy: {displayTitle(c)}" aria-label="Copy {displayTitle(c)}">
+              <img src={thumbs[c.id]} alt="" />
+            </button>
+          {/each}
+        {:else}
+          {#each recent as c (c.id)}
+            <button class="thumb" onclick={() => edit(c)} title="Edit: {displayTitle(c)}" aria-label="Edit {displayTitle(c)}">
+              <img src={thumbs[c.id]} alt="" />
+            </button>
+          {/each}
+        {/if}
       </div>
     </section>
   {/if}
@@ -371,6 +404,21 @@
     font-size: 12px;
     font-weight: 500;
     color: var(--muted);
+  }
+  /* As tall as the plain "Recent" heading with its margins, so the menu keeps its height. */
+  .switch {
+    position: relative;
+    height: calc(1lh + 12px);
+    padding: 0 4px;
+    font-size: 12px;
+  }
+  /* For screen readers: the switch shows the same words. */
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .recent {
     display: grid;

@@ -163,6 +163,7 @@ export const setOcr = (id: string, ocrText: string, ocrLines: OcrLines) => updat
 export const setDevSnapshot = (id: string, dev: DevSnapshot) => update(id, { dev });
 // An empty name goes back to the default (heading, then page title).
 export const setTitle = (id: string, title: string) => update(id, { title: title.trim() || undefined });
+export const setStarred = (id: string, starred: boolean) => update(id, { starred });
 export const setThumb = (id: string, thumb: Blob) => update(id, { thumb });
 export const restoreCapture = (id: string) => update(id, { deletedAt: undefined });
 export const deleteForever = (id: string) => run('readwrite', (s) => s.delete(id));
