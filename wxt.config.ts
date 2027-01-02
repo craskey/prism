@@ -1,9 +1,16 @@
+import { resolve } from 'node:path';
 import { defineConfig } from 'wxt';
 
 // See https://wxt.dev/api/reference/wxt/interfaces/inlineconfig.html
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-svelte'],
+  // `pnpm dev` keeps one browser profile. In a new one Chrome switches developer mode off, and then
+  // disables Prism at its first reload. Developer mode is turned on by hand, once (see the README).
+  webExt: {
+    chromiumProfile: resolve(process.argv.includes('edge') ? '.wxt/edge-data' : '.wxt/chrome-data'),
+    keepProfileChanges: true,
+  },
   manifest: ({ mode }) => ({
     name: 'Prism',
     description: 'Beyond pixels.',
