@@ -122,6 +122,7 @@
 
   const snap = () => JSON.stringify($state.snapshot(doc));
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
+  let saving = Promise.resolve();
 
   function commit(next: Doc) {
     undoStack.push(snap());
@@ -135,12 +136,26 @@
     canRedo = redoStack.length > 0;
     clearTimeout(persistTimer);
     const id = capture?.id;
-    // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
-    persistTimer = setTimeout(async () => {
-      if (!id || !img) return;
-      const d = $state.snapshot(doc) as Doc;
-      await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
-    }, 300);
+    persistTimer = setTimeout(() => persist(id), 300);
+  }
+
+  function persist(id?: string) {
+    clearTimeout(persistTimer);
+    persistTimer = undefined;
+    saving = saveDoc(id);
+  }
+
+  // Save edits, and refresh the Library thumbnail so the grid shows what you see here.
+  async function saveDoc(id?: string) {
+    if (!id || !img) return;
+    const d = $state.snapshot(doc) as Doc;
+    await saveEdit(id, d, await makeThumb(await exportPng(img, d)));
+  }
+
+  // Before leaving the page: don't wait for the timer, or the last edit is lost.
+  async function saveNow() {
+    if (persistTimer !== undefined) persist(capture?.id);
+    await saving;
   }
 
   function undo() {
@@ -729,7 +744,7 @@
 <div class="app" class:dev-open={devOpen && !!capture?.dev}>
   <header>
     <div class="title">
-      <BackToLibrary />
+      <BackToLibrary before={saveNow} />
       {#if capture}
         <div>
           {#if renaming}
